@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import useOrderStore from "@/stores/order";
 import { getOrdersData } from "@/data/main/loaders";
 import { FiPackage } from "react-icons/fi";
+import { MdErrorOutline } from "react-icons/md";
 import { IOrder } from "@/interfaces/interfaces";
 
 import OrderCardSkeleton from "@/components/ui/main/orderCard/OrderCardSkeleton";
@@ -77,18 +78,26 @@ export default function OrderList() {
     }, [currentPage, selectedDeliveryStatus]);
 
     return (
-        <div className="grid gap-3">
-            <div className="space-y-4">
+        <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-3.5">
                 {error ? (
-                    <p>{error}</p>
+                    <div
+                        role="alert"
+                        className="flex items-center gap-2.5 rounded-xl border border-red-200 bg-red-50/60 px-4 py-3.5 text-sm font-medium text-red-700"
+                    >
+                        <MdErrorOutline className="h-[18px] w-[18px] shrink-0 text-red-600" />
+                        <p>{error}</p>
+                    </div>
                 ) : isLoading ? (
                     [...Array(8)].map((_, i) => <OrderCardSkeleton key={i} />)
                 ) : !ordersData.length ? (
-                    <div className="grid place-items-center gap-2 w-full">
-                        <FiPackage className="text-8xl text-gray-300" />
-                        <h1 className="text-center text-3xl text-gray-800 font-medium">
+                    <div className="flex w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-gray-300 bg-gray-50/60 px-6 py-12 text-center">
+                        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gray-100 text-gray-500">
+                            <FiPackage className="h-5 w-5" />
+                        </div>
+                        <h2 className="text-base font-semibold text-gray-950">
                             No orders found
-                        </h1>
+                        </h2>
                     </div>
                 ) : (
                     ordersData.map((orderData) => (
@@ -96,11 +105,13 @@ export default function OrderList() {
                     ))
                 )}
             </div>
-            <Pagination
-                currentPage={currentPage}
-                setCurrentPage={setCurrentPage}
-                totalPages={totalPages}
-            />
+            <div className="pt-2">
+                <Pagination
+                    currentPage={currentPage}
+                    setCurrentPage={setCurrentPage}
+                    totalPages={totalPages}
+                />
+            </div>
         </div>
     );
 }

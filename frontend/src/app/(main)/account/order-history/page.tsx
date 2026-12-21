@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 import { getAllOrdersData } from "@/data/main/loaders";
 import { getUserMeLoader } from "@/data/main/services/getUserMeLoader";
-import { LuClock } from "react-icons/lu";
 
 import OrderStatusCards from "@/components/layout/main/account/orderStatusCards/OrderStatusCards";
 import OrderList from "@/components/layout/main/account/orderList/OrderList";
@@ -15,13 +14,15 @@ export default async function OrderHistoryPage() {
     }
 
     return (
-        <main className="grid gap-10 w-full">
-            <div className="flex items-center gap-1">
-                <LuClock className="md:mt-1 text-3xl" />
-                <h1 className="text-2xl md:text-3xl xl:text-4xl font-medium">
+        <main className="flex w-full min-w-0 flex-col gap-7">
+            <header className="border-b border-gray-200 pb-5">
+                <h1 className="text-xl font-semibold tracking-[-0.02em] text-gray-950 sm:text-2xl">
                     Order History
                 </h1>
-            </div>
+                <p className="mt-1 text-sm text-gray-500">
+                    Track your orders and inspect purchased items.
+                </p>
+            </header>
             {ordersData && ordersData.data.length ? (
                 <OrderStatusCards ordersData={ordersData.data} />
             ) : null}

@@ -14,9 +14,13 @@ export default function AccountLayout({
     children: React.ReactNode;
 }>) {
     return (
-        <div className="grid md:flex gap-10 container mx-auto mb-auto px-3 py-10 md:px-5">
-            <Sidebar />
-            {children}
+        <div className="container mx-auto mb-auto w-full max-w-[1240px] px-4 py-6 sm:px-6 md:py-12 lg:px-8">
+            <div className="flex flex-col gap-6 md:flex-row md:items-start md:gap-8 lg:gap-12">
+                <Sidebar />
+                <div className="min-w-0 flex-1 md:border-l md:border-gray-200 md:pl-8 lg:pl-12">
+                    {children}
+                </div>
+            </div>
         </div>
     );
 }

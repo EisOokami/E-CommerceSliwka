@@ -12,7 +12,7 @@ export default async function AccountDetailsPage() {
     }
 
     return (
-        <main className="grid gap-10 w-full">
+        <main className="flex w-full max-w-[820px] min-w-0 flex-col gap-9">
             <AccountDetails userData={user.data} />
             <AccountData userData={user.data} />
         </main>
