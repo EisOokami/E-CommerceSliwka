@@ -109,3 +109,20 @@ export async function confirmAction(checkoutSession: string): Promise<{
 
     return result;
 }
+
+export async function cancelCheckoutAction(checkoutSession: string): Promise<{
+    isCancelled: boolean;
+}> {
+    const session = sessionSchema.parse(checkoutSession);
+
+    const result = await mutateData<{
+        isCancelled: boolean;
+    }>("POST", "/api/orders/cancel", {
+        checkoutSession: session,
+    });
+
+    revalidatePath("/cart");
+    revalidatePath("/account/order-history");
+
+    return result;
+}

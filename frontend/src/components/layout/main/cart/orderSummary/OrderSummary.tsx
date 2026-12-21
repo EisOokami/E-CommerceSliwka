@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Link from "next/link";
 import useCartStore from "@/stores/cart";
 import { redirectToCheckoutAction } from "@/data/main/actions/cartActions";
 import { OrderSummaryProps } from "./OrderSummary.interfaces";
@@ -15,8 +14,9 @@ export default function OrderSummary({
 }: Readonly<OrderSummaryProps>) {
     const deletedProducts = useCartStore((state) => state.deletedProducts);
     const productsQuantity = useCartStore((state) => state.productsQuantity);
-    const isCheckoutBlocked = useCartStore(
-        (state) => state.isCheckoutBlocked || state.pendingMutations > 0,
+    const isCheckoutBlocked = useCartStore((state) => state.isCheckoutBlocked);
+    const hasPendingMutations = useCartStore(
+        (state) => state.pendingMutations > 0,
     );
     const [isPending, startTransition] = useTransition();
     const [couponCode, setCouponCode] = useState("");
@@ -49,7 +49,12 @@ export default function OrderSummary({
     const total = (subtotal + tax + shippingAndHandling).toFixed(2);
 
     const handlePayment = () => {
-        if (subtotal && !isCheckoutBlocked && !isPending) {
+        if (
+            subtotal &&
+            !isCheckoutBlocked &&
+            !hasPendingMutations &&
+            !isPending
+        ) {
             startTransition(async () => {
                 setCheckoutError("");
 
@@ -130,14 +135,11 @@ export default function OrderSummary({
                     You will be redirected to a Stripe page in test mode. Use a
                     Stripe test card (e.g. 4242 4242 4242 4242, any future date,
                     any CVC) and a made-up name. Never enter your real card,
-                    name or address.{" "}
-                    <Link href="/privacy" className="underline">
-                        Privacy Policy
-                    </Link>
+                    name or address.
                 </p>
             </div>
             {checkoutError && <p className="text-red-600">{checkoutError}</p>}
-            {isPending ? (
+            {isPending || hasPendingMutations ? (
                 <Button
                     text="Loading"
                     theme="dark"

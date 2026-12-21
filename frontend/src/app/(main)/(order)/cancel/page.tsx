@@ -1,21 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { cancelCheckoutAction } from "@/data/main/actions/cartActions";
 import { getUserMeLoader } from "@/data/main/services/getUserMeLoader";
 import useGlobalStore from "@/stores/global";
 import { MdOutlineCancel } from "react-icons/md";
 
 import Button from "@/components/ui/main/button/Button";
 
-export default function CancelPage() {
+function CancelContent() {
     const [isUser, setIsUser] = useState<boolean | null>(null);
     const router = useRouter();
+    const searchParams = useSearchParams();
+    const sessionId = searchParams.get("session_id");
     const [isConfirm, setIsConfirm] = useState<boolean>(false);
     const isRefreshedPage = useGlobalStore((state) => state.isRefreshedPage);
     const setIsRefreshedPage = useGlobalStore(
         (state) => state.setIsRefreshedPage,
     );
+    const cancellation = useRef<Promise<{ isCancelled: boolean }> | null>(null);
 
     useEffect(() => {
         (async () => {
@@ -32,20 +36,38 @@ export default function CancelPage() {
     }, [isUser, router]);
 
     useEffect(() => {
-        (async () => {
-            if (!isRefreshedPage && !isUser) {
-                setIsRefreshedPage(true);
+        if (isUser !== true) {
+            return;
+        }
 
+        let active = true;
+
+        (async () => {
+            if (sessionId) {
+                try {
+                    cancellation.current ??= cancelCheckoutAction(sessionId);
+                    await cancellation.current;
+                } catch (error) {
+                    console.error("Failed to cancel checkout session:", error);
+                }
+            }
+
+            if (!isRefreshedPage) {
+                setIsRefreshedPage(true);
                 router.refresh();
             }
 
-            if (isRefreshedPage) {
+            if (active) {
                 setIsConfirm(true);
             }
         })();
-    }, [isRefreshedPage, isUser, router, setIsRefreshedPage]);
 
-    if (!isConfirm) {
+        return () => {
+            active = false;
+        };
+    }, [isUser, sessionId, isRefreshedPage, router, setIsRefreshedPage]);
+
+    if (!isConfirm || isUser === null) {
         return (
             <main>
                 <div className="grid place-content-center h-svh">
@@ -53,10 +75,6 @@ export default function CancelPage() {
                 </div>
             </main>
         );
-    }
-
-    if (isUser === null) {
-        return null;
     }
 
     return (
@@ -85,5 +103,21 @@ export default function CancelPage() {
                 </div>
             </section>
         </main>
+    );
+}
+
+export default function CancelPage() {
+    return (
+        <Suspense
+            fallback={
+                <main>
+                    <div className="grid place-content-center h-svh">
+                        <div className="animate-spin h-12 w-12 border-t-4 border-pink-600 rounded-full" />
+                    </div>
+                </main>
+            }
+        >
+            <CancelContent />
+        </Suspense>
     );
 }
