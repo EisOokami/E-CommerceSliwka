@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Toaster } from "sonner";
+import SupportContact from "@/components/layout/main/supportContact/SupportContact";
 import "sonner/dist/styles.css";
 import "./globals.scss";
 
@@ -21,6 +22,7 @@ export default function RootLayout({
         <html lang="en">
             <body className="min-h-svh flex flex-col">
                 {children}
+                <SupportContact />
                 <Toaster
                     position="bottom-right"
                     closeButton
