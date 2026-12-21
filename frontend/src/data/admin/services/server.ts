@@ -4,6 +4,7 @@ import { cookies, headers } from "next/headers";
 import { cache } from "react";
 import { isIP } from "node:net";
 import { AdminApiError } from "./errors";
+import { forwardedClientIp } from "@/data/main/services/http";
 import type { AdminIdentity } from "@/interfaces/admin/api";
 import { uuidSchema } from "@/lib/schemas/schemas";
 import { Options } from "@/types/types";
@@ -126,6 +127,10 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
 
         outgoing["X-Forwarded-For"] = clientIp;
         outgoing["X-Forwarded-Proto"] = protocol!;
+    }
+
+    if (process.env.BFF_SHARED_SECRET) {
+        Object.assign(outgoing, forwardedClientIp(incoming));
     }
 
     const userAgent = incoming.get("user-agent");

@@ -42,9 +42,14 @@ function isIpAddress(value: string) {
     }
 }
 
-export function forwardedClientIp(incoming: Headers): Record<string, string> {
+export function forwardedClientIp(
+    incoming: Pick<Headers, "get">,
+): Record<string, string> {
+    const secret = process.env.BFF_SHARED_SECRET;
     const header =
-        process.env.CLIENT_IP_HEADER ?? process.env.ADMIN_CLIENT_IP_HEADER;
+        process.env.CLIENT_IP_HEADER ||
+        process.env.ADMIN_CLIENT_IP_HEADER ||
+        (secret && process.env.VERCEL === "1" ? "x-real-ip" : undefined);
 
     if (!header) {
         return {};
@@ -56,9 +61,9 @@ export function forwardedClientIp(incoming: Headers): Record<string, string> {
         return {};
     }
 
-    return {
-        "X-Forwarded-For": clientIp,
-    };
+    return secret
+        ? { "X-Client-IP": clientIp, "X-BFF-Secret": secret }
+        : { "X-Forwarded-For": clientIp };
 }
 
 export async function readResponse<T>(response: Response): Promise<T> {
