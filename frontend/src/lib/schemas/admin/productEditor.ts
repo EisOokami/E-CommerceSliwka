@@ -22,7 +22,30 @@ export const productInputSchema = z.object({
     quantity: z.number().int().min(0).max(2147483647),
     color: z.string().regex(/^#[a-fA-F0-9]{6}$/),
     visibility: z.enum(["visible", "draft", "hidden"]),
+    showOnHome: z.boolean(),
     price: money,
     discountedPrice: money,
     isDiscount: z.boolean(),
+    productInfos: z
+        .array(
+            z.object({
+                delivery: z
+                    .string()
+                    .trim()
+                    .min(1, "Delivery is required")
+                    .max(255, "Delivery must be less than 255 characters"),
+                inStore: z
+                    .string()
+                    .trim()
+                    .min(1, "Store availability is required")
+                    .max(255, "In store must be less than 255 characters"),
+                guaranteed: z
+                    .string()
+                    .trim()
+                    .min(1, "Warranty is required")
+                    .max(255, "Guaranteed must be less than 255 characters"),
+            }),
+        )
+        .min(1, "Delivery / warranty is required")
+        .max(1, "Only one delivery / warranty entry is allowed"),
 });

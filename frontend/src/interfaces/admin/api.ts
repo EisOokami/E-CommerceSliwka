@@ -50,6 +50,7 @@ export interface Product extends ProductRelations {
     quantity: number;
     color: string;
     visibility: "visible" | "draft" | "hidden";
+    showOnHome: boolean;
     isDiscount: boolean;
     inStock: boolean;
     createdAt: string;

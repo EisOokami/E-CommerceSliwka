@@ -77,7 +77,42 @@ export default function Rows<T extends object>({
                                     key={String(field.key)}
                                     label={field.label}
                                 >
-                                    {field.type === "color" ? (
+                                    {field.type === "select" ? (
+                                        <select
+                                            className={cn(
+                                                fieldClass,
+                                                `appearance-none pr-11 bg-no-repeat bg-[position:right_1rem_center] bg-[length:1.25rem] bg-[url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2020%2020'%3E%3Cpath%20fill='none'%20stroke='%236b7280'%20stroke-linecap='round'%20stroke-linejoin='round'%20stroke-width='1.5'%20d='M6%208l4%204%204-4'/%3E%3C/svg%3E")]`,
+                                            )}
+                                            value={value}
+                                            onChange={(e) =>
+                                                update(
+                                                    i,
+                                                    field.key,
+                                                    e.target.value,
+                                                )
+                                            }
+                                        >
+                                            {value &&
+                                                !(field.options ?? []).some(
+                                                    (option) =>
+                                                        option.value === value,
+                                                ) && (
+                                                    <option value={value}>
+                                                        {value}
+                                                    </option>
+                                                )}
+                                            {(field.options ?? []).map(
+                                                (option) => (
+                                                    <option
+                                                        key={option.value}
+                                                        value={option.value}
+                                                    >
+                                                        {option.label}
+                                                    </option>
+                                                ),
+                                            )}
+                                        </select>
+                                    ) : field.type === "color" ? (
                                         <div
                                             className={`${fieldClass} flex items-center gap-3`}
                                         >

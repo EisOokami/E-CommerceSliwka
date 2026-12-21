@@ -174,6 +174,7 @@ export interface ProductDto extends BaseDto {
     slug: string;
     averageRating: string;
     visibility: "visible" | "draft" | "hidden";
+    showOnHome?: boolean;
     image: FileDto;
     sliderImages?: FileDto[];
     productVariants?: {

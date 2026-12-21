@@ -45,6 +45,8 @@ const empty: ProductInput = {
     quantity: 0,
     color: "#000000",
     visibility: "draft",
+    showOnHome: false,
+    productInfos: [],
 };
 
 export default function ProductEditor({
@@ -323,13 +325,22 @@ export default function ProductEditor({
 
         if (!result.success) {
             const issue = result.error.issues[0];
+            const rootField = String(issue.path[0]);
 
             setTab(
-                ["price", "discountedPrice"].includes(String(issue.path[0]))
+                ["price", "discountedPrice"].includes(rootField)
                     ? "pricing"
-                    : "general",
+                    : rootField === "productInfos"
+                      ? "details"
+                      : "general",
             );
-            setError(issue.path.join(".") + ": " + issue.message);
+            setError(
+                (rootField === "productInfos"
+                    ? "Delivery / warranty"
+                    : issue.path.join(".")) +
+                    ": " +
+                    issue.message,
+            );
 
             return;
         }
@@ -638,6 +649,17 @@ export default function ProductEditor({
                                     </span>
                                 </div>
                             </Field>
+                            <label className="flex items-center gap-2 text-sm text-gray-700">
+                                <input
+                                    type="checkbox"
+                                    className="h-4 w-4 rounded accent-gray-900"
+                                    checked={data.showOnHome}
+                                    onChange={(event) =>
+                                        field("showOnHome", event.target.checked)
+                                    }
+                                />
+                                Show on Home Page
+                            </label>
                         </div>
                     </div>
                     <div
@@ -688,8 +710,10 @@ export default function ProductEditor({
                             </Field>
                         )}
                     </div>
-                    {tab === "images" && (
+                    <div className={tab === "images" ? "" : "hidden"}>
                         <ProductImages
+                            key={id ?? "new"}
+                            productId={id}
                             availableImages={images}
                             initialImages={[
                                 ...(initialData && initialData.image
@@ -702,7 +726,7 @@ export default function ProductEditor({
                             data={data}
                             onChange={updateData}
                         />
-                    )}
+                    </div>
                     {tab === "details" && (
                         <ProductDetailsFields
                             data={data}

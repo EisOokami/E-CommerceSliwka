@@ -39,6 +39,8 @@ export function getCoupon(id: string, signal?: AbortSignal) {
     });
 }
 
-export function getProductImages() {
-    return adminRequest<ProductImage[]>("/images");
+export function getProductImages(productId: string) {
+    return adminRequest<ProductImage[]>(
+        "/images?productId=" + encodeURIComponent(productId),
+    );
 }

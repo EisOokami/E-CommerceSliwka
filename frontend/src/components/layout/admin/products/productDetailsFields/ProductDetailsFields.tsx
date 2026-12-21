@@ -10,6 +10,26 @@ import GroupSection from "./groupSection/GroupSection";
 import { cn } from "@/lib/utils";
 import SectionNav from "@/components/ui/admin/sectionNav/SectionNav";
 
+const specIconOptions = [
+    { value: "phone", label: "Phone" },
+    { value: "cpu", label: "CPU" },
+    { value: "mainCamera", label: "Main camera" },
+    { value: "frontCamera", label: "Front camera" },
+    { value: "battery", label: "Battery" },
+    { value: "displayVr", label: "VR display" },
+    { value: "refresh", label: "Refresh rate" },
+    { value: "weight", label: "Weight" },
+    { value: "laptop", label: "Laptop" },
+    { value: "storage", label: "Storage" },
+    { value: "headphone", label: "Headphones" },
+    { value: "noise", label: "Noise cancellation" },
+    { value: "sensor", label: "Sensor" },
+    { value: "iso", label: "ISO" },
+    { value: "autofocus", label: "Autofocus" },
+    { value: "resolution", label: "Resolution" },
+    { value: "screen", label: "Screen" },
+] as const;
+
 const sections = [
     { id: "section-variants", label: "Colors / variants" },
     { id: "section-specifications", label: "Specifications" },
@@ -111,7 +131,9 @@ export default function ProductDetailsFields({
                             { key: "specification", label: "Value" },
                             {
                                 key: "icon",
-                                label: "Icon (phone, cpu, screen, storage, etc.)",
+                                label: "Icon",
+                                type: "select",
+                                options: specIconOptions,
                             },
                         ]}
                         onChange={(productSpecifications) =>

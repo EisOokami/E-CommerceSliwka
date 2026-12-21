@@ -81,6 +81,14 @@ export default function Products({ initialData }: Readonly<ProductsProps>) {
                     ),
                 },
                 {
+                    title: "Home",
+                    cell: (product) => (
+                        <StatusBadge>
+                            {product.showOnHome ? "Featured" : "Hidden"}
+                        </StatusBadge>
+                    ),
+                },
+                {
                     title: "Updated",
                     cell: (product) => (
                         <span className="whitespace-nowrap text-[11px] text-gray-400">

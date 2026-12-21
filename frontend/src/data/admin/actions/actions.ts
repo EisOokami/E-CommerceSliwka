@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { mutateData } from "../services/mutateData";
 import { adminRequest } from "../services/server";
 import { actionResult } from "../services/actionResult";
@@ -18,19 +19,39 @@ import type {
 } from "@/interfaces/admin/api";
 
 export async function saveProduct(input: ProductInput, id?: string) {
-    return mutateData<{
+    const result = await mutateData<{
         id: string;
     }>(
         id ? "PATCH" : "POST",
         "/products" + (id ? "/" + encodeURIComponent(id) : ""),
         input,
     );
+
+    if (result.ok) {
+        revalidatePath("/");
+        revalidatePath("/catalog");
+        revalidatePath("/admin/products");
+    }
+
+    return result;
 }
 
 export async function deleteProduct(id: string, _reauth: Reauthentication) {
-    return mutateData("DELETE", "/products/" + encodeURIComponent(id), {
-        _reauth,
-    });
+    const result = await mutateData(
+        "DELETE",
+        "/products/" + encodeURIComponent(id),
+        {
+            _reauth,
+        },
+    );
+
+    if (result.ok) {
+        revalidatePath("/");
+        revalidatePath("/catalog");
+        revalidatePath("/admin/products");
+    }
+
+    return result;
 }
 
 export async function updateOrder(id: string, deliveryStatus: OrderStatus) {

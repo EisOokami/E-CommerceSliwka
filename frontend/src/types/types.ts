@@ -90,6 +90,7 @@ export type ProductInput = Pick<
     | "quantity"
     | "color"
     | "visibility"
+    | "showOnHome"
     | "isDiscount"
 > &
     ProductRelations & { discountedPrice: string };

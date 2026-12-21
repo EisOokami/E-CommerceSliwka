@@ -115,8 +115,10 @@ export async function getGlobalPageMetadata() {
 
 export async function getHomePageData() {
     const [latest, rated] = await Promise.all([
-        getProductsData(1, 12),
-        getFilteredProductsData({}, 1, 12, ["averageRating:desc"]),
+        getFilteredProductsData({ showOnHome: true }, 1, 12),
+        getFilteredProductsData({ showOnHome: true }, 1, 12, [
+            "averageRating:desc",
+        ]),
     ]);
 
     return {
@@ -175,6 +177,7 @@ const standardKeys = new Set([
     "rating",
     "price",
     "color",
+    "showOnHome",
 ]);
 
 export async function getFilteredProductsData(
@@ -235,6 +238,13 @@ export async function getFilteredProductsData(
                             ? {
                                   averageRating: {
                                       $gte: Number(filters.rating),
+                                  },
+                              }
+                            : {}),
+                        ...(filters.showOnHome !== undefined
+                            ? {
+                                  showOnHome: {
+                                      $eq: Boolean(filters.showOnHome),
                                   },
                               }
                             : {}),

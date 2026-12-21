@@ -14,12 +14,15 @@ export default async function ProductEditorPage({
     const [product, categories, images] = await Promise.all([
         id ? getProduct(id) : null,
         getProductCategories(),
-        admin.permissions.includes("products.read") ? getProductImages() : [],
+        id && admin.permissions.includes("products.read")
+            ? getProductImages(id)
+            : [],
     ]);
 
     const initialData = product
         ? {
               ...product,
+              showOnHome: product.showOnHome ?? false,
               galleryIds:
                   product.sliderImages
                       ?.filter((image) => image.imageRole === "slider")

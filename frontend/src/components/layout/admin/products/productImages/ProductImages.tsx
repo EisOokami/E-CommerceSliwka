@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type DragEvent } from "react";
+import { useEffect, useState, type DragEvent } from "react";
 import Image from "next/image";
 import { LuTrash2, LuUpload } from "react-icons/lu";
 import { useServerData } from "@/data/admin/useServerData";
@@ -19,6 +19,7 @@ import { useAdminSession } from "../../auth/AdminSessionProvider";
 const acceptedTypes = ["image/jpeg", "image/png", "image/webp"];
 
 export default function ProductImages({
+    productId,
     data,
     onChange,
     initialImages = [],
@@ -30,6 +31,11 @@ export default function ProductImages({
     const [uploaded, setUploaded] = useState<ProductImage[]>([]);
     const state = useServerData(availableImages);
     const { can, confirmAction } = useAdminSession();
+
+    useEffect(() => {
+        setUploaded([]);
+        setError("");
+    }, [productId]);
 
     const images = [
         ...new Map(
