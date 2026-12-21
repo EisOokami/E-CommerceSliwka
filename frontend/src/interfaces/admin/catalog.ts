@@ -15,6 +15,11 @@ export interface ManagedReview {
     userId: string;
     userName: string;
     createdAt: string;
+    images?: {
+        id: string;
+        fileUrl: string;
+        filename: string;
+    }[];
 }
 
 export interface Coupon {

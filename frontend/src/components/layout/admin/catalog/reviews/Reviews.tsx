@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { LuStar, LuTrash2 } from "react-icons/lu";
 import { errorMessage } from "@/data/admin/services/errors";
@@ -8,7 +9,7 @@ import {
     deleteCatalogRecord,
     moderateReview,
 } from "@/data/admin/actions/catalogClient";
-import { cn } from "@/lib/utils";
+import { cn, mediaUrl } from "@/lib/utils";
 import { focusClass } from "@/constants/styles";
 import { ReviewsProps } from "./Reviews.interfaces";
 
@@ -40,10 +41,41 @@ export default function Reviews({ initialData }: Readonly<ReviewsProps>) {
                                 <summary className="cursor-pointer text-xs text-gray-700 hover:text-gray-900">
                                     {review.description.slice(0, 70)}
                                     {review.description.length > 70 && "..."}
+                                    {(review.images?.length ?? 0) > 0 && (
+                                        <span className="ml-1.5 text-[11px] text-gray-500">
+                                            ({review.images?.length} photo
+                                            {(review.images?.length ?? 0) > 1
+                                                ? "s"
+                                                : ""}
+                                            )
+                                        </span>
+                                    )}
                                 </summary>
                                 <p className="max-w-lg whitespace-pre-wrap py-3 text-xs leading-relaxed text-gray-700">
                                     {review.description}
                                 </p>
+                                {(review.images?.length ?? 0) > 0 && (
+                                    <div className="flex flex-wrap gap-2 pb-2">
+                                        {review.images?.map((image) => (
+                                            <a
+                                                key={image.id}
+                                                href={mediaUrl(image.fileUrl)}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="block overflow-hidden rounded-md border border-gray-200 bg-stone-100"
+                                            >
+                                                <Image
+                                                    unoptimized
+                                                    src={mediaUrl(image.fileUrl)}
+                                                    alt={image.filename}
+                                                    width={64}
+                                                    height={64}
+                                                    className="h-14 w-14 object-cover"
+                                                />
+                                            </a>
+                                        ))}
+                                    </div>
+                                )}
                             </details>
                         ),
                     },
