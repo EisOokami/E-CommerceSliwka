@@ -76,6 +76,7 @@ export interface ILoginAction extends IBaseAction {
 }
 
 export interface IAddReviewAction extends IBaseAction {
+    reviewId?: string;
     zodErrors: IReviewZodErrors | null;
 }
 

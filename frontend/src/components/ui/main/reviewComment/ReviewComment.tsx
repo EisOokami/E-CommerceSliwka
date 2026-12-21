@@ -1,6 +1,12 @@
 "use client";
 
-import { ChangeEvent, useActionState, useRef, useState } from "react";
+import {
+    ChangeEvent,
+    useActionState,
+    useEffect,
+    useRef,
+    useState,
+} from "react";
 import useProductStore from "@/stores/product";
 import Image from "next/image";
 import { toast } from "sonner";
@@ -10,9 +16,16 @@ import {
     deleteReviewAction,
     editReviewAction,
     updateProductAverageRatingAction,
+    uploadReviewImageAction,
 } from "@/data/main/actions/productActions";
 import { getReviewsData } from "@/data/main/loaders";
 import { getAppMedia } from "@/lib/utils";
+import {
+    ALLOWED_IMAGE_TYPES,
+    MAX_IMAGE_SIZE_BYTES,
+    MAX_REVIEW_IMAGES,
+    imagesSchema,
+} from "@/lib/schemas/main/image";
 import { FaRegTrashCan } from "react-icons/fa6";
 import { LuPencilLine } from "react-icons/lu";
 import { MdDone } from "react-icons/md";
@@ -57,8 +70,25 @@ export default function ReviewComment({
         review.images,
     );
     const [imagesFromUpload, setImagesFromUpload] = useState<File[] | null>([]);
+    const [previewUrls, setPreviewUrls] = useState<string[]>([]);
     const deleting = useRef(false);
     const [isDeleting, setIsDeleting] = useState(false);
+
+    useEffect(() => {
+        if (!imagesFromUpload?.length) {
+            setPreviewUrls([]);
+
+            return;
+        }
+
+        const urls = imagesFromUpload.map((file) => URL.createObjectURL(file));
+
+        setPreviewUrls(urls);
+
+        return () => {
+            urls.forEach((url) => URL.revokeObjectURL(url));
+        };
+    }, [imagesFromUpload]);
 
     const handleEditReview = () => {
         setShowForm(!showForm);
@@ -99,13 +129,58 @@ export default function ReviewComment({
     };
 
     const onImageChange = (event: ChangeEvent<HTMLInputElement>) => {
-        if (event.target.files) {
-            const filesArray = Array.from(event.target.files);
+        if (!event.target.files) {
+            return;
+        }
 
-            setImagesFromUpload((prevState) => [
-                ...(prevState || []),
-                ...filesArray,
-            ]);
+        const filesArray = Array.from(event.target.files);
+        event.target.value = "";
+
+        const validFiles: File[] = [];
+
+        filesArray.forEach((file) => {
+            if (
+                !(ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)
+            ) {
+                toast.error(
+                    `${file.name}: only JPEG, PNG, or WebP images are supported.`,
+                );
+                return;
+            }
+
+            if (file.size === 0 || file.size > MAX_IMAGE_SIZE_BYTES) {
+                toast.error(`${file.name}: image must be 4 MB or smaller.`);
+                return;
+            }
+
+            if (file.name.length > 50) {
+                toast.error(
+                    `${file.name}: filename must not exceed 50 characters.`,
+                );
+                return;
+            }
+
+            validFiles.push(file);
+        });
+
+        if (!validFiles.length) {
+            return;
+        }
+
+        const existing = imagesFromUpload ?? [];
+        const currentTotal = (imagesFromReview?.length ?? 0) + existing.length;
+        const availableSlots = Math.max(0, MAX_REVIEW_IMAGES - currentTotal);
+
+        if (availableSlots === 0 || validFiles.length > availableSlots) {
+            toast.error(
+                `You can attach up to ${MAX_REVIEW_IMAGES} images per review.`,
+            );
+        }
+
+        const nextFiles = validFiles.slice(0, availableSlots);
+
+        if (nextFiles.length) {
+            setImagesFromUpload([...existing, ...nextFiles]);
         }
     };
 
@@ -135,45 +210,101 @@ export default function ReviewComment({
         prevState: any,
         formData: FormData,
     ): Promise<IEditReviewAction | undefined> {
-        const result = await editReviewAction(
-            prevState,
-            formData,
-            imagesFromReview,
-            imagesFromUpload,
-            review.id,
-            review.publicationDate,
-            review.product.id,
-            rating,
-        );
+        formData.delete("upload-images");
 
-        if (result && !result.strapiErrors && !result.zodErrors) {
-            setImagesFromUpload([]);
-            setShowForm(false);
+        const selectedImages = imagesFromUpload ?? [];
+        const validatedImages = imagesSchema.safeParse(selectedImages);
 
-            if (result.message) {
-                toast.info(result.message);
-            }
-
-            try {
-                const [reviews, average] = await Promise.all([
-                    getReviewsData(productDocumentId),
-                    updateProductAverageRatingAction(productDocumentId),
-                ]);
-
-                setUpdatedReviewsData(reviews ?? null);
-                setUpdatedAverageRating(average);
-                setImagesFromReview(
-                    reviews?.find((item) => item.id === review.id)?.images ??
-                        [],
-                );
-            } catch {
-                toast.error(
-                    "Review saved, but the list could not be refreshed. Please reload.",
-                );
-            }
+        if (!validatedImages.success) {
+            return {
+                ...INITIAL_STATE,
+                zodErrors: {
+                    images: validatedImages.error.issues.map(
+                        (issue) => issue.message,
+                    ),
+                },
+                formData,
+            };
         }
 
-        return result;
+        try {
+            const result = await editReviewAction(
+                prevState,
+                formData,
+                imagesFromReview,
+                [],
+                review.id,
+                review.publicationDate,
+                review.product.id,
+                rating,
+            );
+
+            if (result && !result.strapiErrors && !result.zodErrors) {
+                let failedUploads = 0;
+
+                if (selectedImages.length > 0) {
+                    for (const image of selectedImages) {
+                        const singleForm = new FormData();
+
+                        singleForm.set("file", image);
+
+                        const uploadResult = await uploadReviewImageAction(
+                            review.id,
+                            singleForm,
+                        );
+
+                        if (!uploadResult.ok) {
+                            failedUploads += 1;
+                        }
+                    }
+                }
+
+                setImagesFromUpload([]);
+                setShowForm(false);
+
+                if (failedUploads > 0) {
+                    toast.error(
+                        `Review saved, but ${failedUploads} image(s) failed to upload. Edit the review to retry.`,
+                    );
+                } else if (result.message) {
+                    toast.info(result.message);
+                }
+
+                try {
+                    const [reviews, average] = await Promise.all([
+                        getReviewsData(productDocumentId),
+                        updateProductAverageRatingAction(productDocumentId),
+                    ]);
+
+                    setUpdatedReviewsData(reviews ?? null);
+                    setUpdatedAverageRating(average);
+                    setImagesFromReview(
+                        reviews?.find((item) => item.id === review.id)
+                            ?.images ?? [],
+                    );
+                } catch {
+                    toast.error(
+                        "Review saved, but the list could not be refreshed. Please reload.",
+                    );
+                }
+            }
+
+            return result;
+        } catch (error) {
+            console.error("[ReviewComment] submit failed:", error);
+
+            return {
+                ...INITIAL_STATE,
+                strapiErrors: {
+                    status: 500,
+                    name: "UploadError",
+                    message:
+                        "Could not update your review. Please check your images (max 4 MB each) and try again.",
+                    details: { errors: [] },
+                },
+                formData,
+            };
+        }
     }
 
     return (
@@ -266,26 +397,35 @@ export default function ReviewComment({
                                 </div>
                             ))}
                         {imagesFromUpload &&
-                            imagesFromUpload.map((image, i) => (
-                                <div key={i} className="relative">
-                                    <Image
-                                        src={URL.createObjectURL(image)}
-                                        alt={image.name}
-                                        width={300}
-                                        height={300}
-                                        className="w-20 md:w-32 h-16 md:h-24 rounded-xl object-cover"
-                                    />
-                                    <button
-                                        type="button"
-                                        className="absolute -top-2 -right-2.5 w-min h-min p-1 text-white bg-red-500 rounded-full z-50"
-                                        onClick={() =>
-                                            handleDeleteImage(i, "fromUpload")
-                                        }
+                            imagesFromUpload.map((image, i) =>
+                                previewUrls[i] ? (
+                                    <div
+                                        key={`${image.name}-${i}`}
+                                        className="relative"
                                     >
-                                        <IoClose className="text-lg" />
-                                    </button>
-                                </div>
-                            ))}
+                                        <Image
+                                            unoptimized
+                                            src={previewUrls[i]}
+                                            alt={image.name}
+                                            width={300}
+                                            height={300}
+                                            className="w-20 md:w-32 h-16 md:h-24 rounded-xl object-cover"
+                                        />
+                                        <button
+                                            type="button"
+                                            className="absolute -top-2 -right-2.5 w-min h-min p-1 text-white bg-red-500 rounded-full z-50"
+                                            onClick={() =>
+                                                handleDeleteImage(
+                                                    i,
+                                                    "fromUpload",
+                                                )
+                                            }
+                                        >
+                                            <IoClose className="text-lg" />
+                                        </button>
+                                    </div>
+                                ) : null,
+                            )}
                         <div
                             tabIndex={0}
                             onKeyDown={(e) => {
@@ -304,7 +444,6 @@ export default function ReviewComment({
                             </label>
                             <input
                                 type="file"
-                                name="upload-images"
                                 id="upload-images"
                                 className="hidden"
                                 multiple

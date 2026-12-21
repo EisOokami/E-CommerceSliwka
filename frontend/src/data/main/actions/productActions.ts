@@ -19,6 +19,7 @@ import {
     editReviewSchema,
     retainedItemsSchema,
 } from "@/lib/schemas/main/product";
+import { imageSchema } from "@/lib/schemas/main/image";
 
 export async function addProductToCartAction(productId: string) {
     try {
@@ -110,7 +111,6 @@ export async function addReviewToProductAction(
         rating,
         images: images ?? [],
     });
-    const validatedProductId = uuidSchema.parse(productId);
 
     if (!validateData.success) {
         return {
@@ -125,40 +125,83 @@ export async function addReviewToProductAction(
                 id: string;
             }[]
         >("POST", "/api/reviews", {
-            productId: validatedProductId,
+            productId: validateData.data.productId,
             description: validateData.data.description,
             rating,
         });
 
-        const id = result[0].id;
+        const id = result[0]?.id;
 
         if (!id) {
             throw new Error("Invalid review response");
         }
 
-        try {
-            await uploadImagesToStrapi(validateData.data.images, {
-                field: "review",
-                reviewId: id,
-            });
-        } catch {
-            revalidatePath("/catalog");
+        if (validateData.data.images.length > 0) {
+            try {
+                await uploadImagesToStrapi(validateData.data.images, {
+                    field: "review",
+                    reviewId: id,
+                });
+            } catch (uploadError) {
+                console.error(
+                    "[addReviewToProductAction] image upload failed:",
+                    uploadError,
+                );
+                revalidatePath("/catalog");
 
-            return {
-                ...emptyAction,
-                message:
-                    "Review saved, but images could not be uploaded. Edit the review to retry.",
-            };
+                return {
+                    ...emptyAction,
+                    reviewId: id,
+                    message:
+                        "Review saved, but images could not be uploaded. Edit the review to retry.",
+                };
+            }
         }
 
         revalidatePath("/catalog");
 
         return {
             ...emptyAction,
+            reviewId: id,
             message: "Your review added",
         };
     } catch (error) {
+        console.error("[addReviewToProductAction] failed:", error);
+
         return actionFailure(error);
+    }
+}
+
+export async function uploadReviewImageAction(
+    reviewId: string,
+    formData: FormData,
+): Promise<{ ok: boolean; message?: string }> {
+    try {
+        const validatedReviewId = uuidSchema.parse(reviewId);
+        const file = imageSchema.parse(formData.get("file"));
+        const uploadForm = new FormData();
+
+        uploadForm.set("field", "review");
+        uploadForm.set("reviewId", validatedReviewId);
+        uploadForm.set("file", file);
+
+        await mutateData("POST", "/api/uploads", uploadForm);
+
+        revalidatePath("/catalog");
+
+        return { ok: true };
+    } catch (error) {
+        console.error("[uploadReviewImageAction] failed:", error);
+
+        return {
+            ok: false,
+            message:
+                error instanceof z.ZodError
+                    ? (error.issues[0]?.message ?? "Invalid image.")
+                    : error instanceof StoreApiError
+                      ? error.message
+                      : "Image upload failed.",
+        };
     }
 }
 
@@ -229,6 +272,7 @@ export async function editReviewAction(
             message: "Your review edited",
         };
     } catch (error) {
+        console.error("[editReviewAction] failed:", error);
         revalidatePath("/catalog");
 
         if (reviewSaved) {

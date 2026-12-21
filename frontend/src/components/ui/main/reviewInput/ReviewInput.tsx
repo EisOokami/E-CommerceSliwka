@@ -3,13 +3,19 @@
 import { ChangeEvent, useActionState, useEffect, useState } from "react";
 import useProductStore from "@/stores/product";
 import Image from "next/image";
-import Link from "next/link";
 import { toast } from "sonner";
 import {
     addReviewToProductAction,
     updateProductAverageRatingAction,
+    uploadReviewImageAction,
 } from "@/data/main/actions/productActions";
 import { getReviewsData, getAllOrdersData } from "@/data/main/loaders";
+import {
+    ALLOWED_IMAGE_TYPES,
+    MAX_IMAGE_SIZE_BYTES,
+    MAX_REVIEW_IMAGES,
+    imagesSchema,
+} from "@/lib/schemas/main/image";
 import { MdOutlineImage } from "react-icons/md";
 import { IoClose } from "react-icons/io5";
 import { ReviewInputProps } from "./ReviewInput.interfaces";
@@ -42,12 +48,29 @@ export default function ReviewInput({
     const [imagesFromUpload, setImagesFromUpload] = useState<File[] | null>(
         null,
     );
+    const [previewUrls, setPreviewUrls] = useState<string[]>([]);
     const [formState, formAction, isPending] = useActionState(
         handleSubmitAddReview,
         INITIAL_STATE,
     );
     const [hasProduct, setHasProduct] = useState<boolean | null>(null);
     const [purchaseError, setPurchaseError] = useState("");
+
+    useEffect(() => {
+        if (!imagesFromUpload?.length) {
+            setPreviewUrls([]);
+
+            return;
+        }
+
+        const urls = imagesFromUpload.map((file) => URL.createObjectURL(file));
+
+        setPreviewUrls(urls);
+
+        return () => {
+            urls.forEach((url) => URL.revokeObjectURL(url));
+        };
+    }, [imagesFromUpload]);
 
     useEffect(() => {
         setUpdatedReviewsData(productData.reviews);
@@ -121,13 +144,60 @@ export default function ReviewInput({
     }
 
     const onImageChange = (event: ChangeEvent<HTMLInputElement>) => {
-        if (event.target.files) {
-            const filesArray = Array.from(event.target.files);
+        if (!event.target.files) {
+            return;
+        }
 
-            setImagesFromUpload((prevState) => [
-                ...(prevState || []),
-                ...filesArray,
-            ]);
+        const filesArray = Array.from(event.target.files);
+        event.target.value = "";
+
+        const validFiles: File[] = [];
+
+        filesArray.forEach((file) => {
+            if (
+                !(ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)
+            ) {
+                toast.error(
+                    `${file.name}: only JPEG, PNG, or WebP images are supported.`,
+                );
+
+                return;
+            }
+
+            if (file.size === 0 || file.size > MAX_IMAGE_SIZE_BYTES) {
+                toast.error(`${file.name}: image must be 4 MB or smaller.`);
+
+                return;
+            }
+
+            if (file.name.length > 50) {
+                toast.error(
+                    `${file.name}: filename must not exceed 50 characters.`,
+                );
+
+                return;
+            }
+
+            validFiles.push(file);
+        });
+
+        if (!validFiles.length) {
+            return;
+        }
+
+        const existing = imagesFromUpload ?? [];
+        const availableSlots = Math.max(0, MAX_REVIEW_IMAGES - existing.length);
+
+        if (availableSlots === 0 || validFiles.length > availableSlots) {
+            toast.error(
+                `You can attach up to ${MAX_REVIEW_IMAGES} images per review.`,
+            );
+        }
+
+        const nextFiles = validFiles.slice(0, availableSlots);
+
+        if (nextFiles.length) {
+            setImagesFromUpload([...existing, ...nextFiles]);
         }
     };
 
@@ -143,51 +213,98 @@ export default function ReviewInput({
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async function handleSubmitAddReview(prevState: any, formData: FormData) {
-        const result = await addReviewToProductAction(
-            prevState,
-            formData,
-            imagesFromUpload,
-            rating,
-            productData.id,
-        );
+        formData.delete("images");
 
-        if (result && !result.strapiErrors && !result.zodErrors) {
-            setRating(0);
-            setImagesFromUpload(null);
+        const selectedImages = imagesFromUpload ?? [];
+        const validatedImages = imagesSchema.safeParse(selectedImages);
 
-            if (result.message) {
-                toast.info(result.message);
-            }
-
-            try {
-                const [reviews, average] = await Promise.all([
-                    getReviewsData(productData.id),
-                    updateProductAverageRatingAction(productData.id),
-                ]);
-
-                setUpdatedReviewsData(reviews ?? null);
-                setUpdatedAverageRating(average);
-            } catch {
-                toast.error(
-                    "Review saved, but the list could not be refreshed. Reload before submitting again.",
-                );
-            }
+        if (!validatedImages.success) {
+            return {
+                ...INITIAL_STATE,
+                zodErrors: {
+                    images: validatedImages.error.issues.map(
+                        (issue) => issue.message,
+                    ),
+                },
+                formData,
+            };
         }
 
-        return result;
+        try {
+            const result = await addReviewToProductAction(
+                prevState,
+                formData,
+                [],
+                rating,
+                productData.id,
+            );
+
+            if (result && !result.strapiErrors && !result.zodErrors) {
+                let failedUploads = 0;
+
+                if (result.reviewId && selectedImages.length > 0) {
+                    for (const image of selectedImages) {
+                        const singleForm = new FormData();
+
+                        singleForm.set("file", image);
+
+                        const uploadResult = await uploadReviewImageAction(
+                            result.reviewId,
+                            singleForm,
+                        );
+
+                        if (!uploadResult.ok) {
+                            failedUploads += 1;
+                        }
+                    }
+                }
+
+                setRating(0);
+                setImagesFromUpload(null);
+
+                if (failedUploads > 0) {
+                    toast.error(
+                        `Review saved, but ${failedUploads} image(s) failed to upload. Edit the review to retry.`,
+                    );
+                } else if (result.message) {
+                    toast.info(result.message);
+                }
+
+                try {
+                    const [reviews, average] = await Promise.all([
+                        getReviewsData(productData.id),
+                        updateProductAverageRatingAction(productData.id),
+                    ]);
+
+                    setUpdatedReviewsData(reviews ?? null);
+                    setUpdatedAverageRating(average);
+                } catch {
+                    toast.error(
+                        "Review saved, but the list could not be refreshed. Reload before submitting again.",
+                    );
+                }
+            }
+
+            return result;
+        } catch (error) {
+            console.error("[ReviewInput] submit failed:", error);
+
+            return {
+                ...INITIAL_STATE,
+                strapiErrors: {
+                    status: 500,
+                    name: "UploadError",
+                    message:
+                        "Could not submit your review. Please check your images (max 4 MB each) and try again.",
+                    details: { errors: [] },
+                },
+                formData,
+            };
+        }
     }
 
     return (
         <form action={formAction} className="grid gap-5">
-            <p className="text-sm md:text-base text-gray-500 text-pretty">
-                Reviews are public: everyone can see your text, rating, photos,
-                username and avatar. You can delete your review at any time. Do
-                not include other people&apos;s personal data or photos you do
-                not have the rights to.{" "}
-                <Link href="/privacy" className="underline">
-                    Privacy Policy
-                </Link>
-            </p>
             <div className="flex items-center gap-2 px-5 md:px-10 py-2.5 md:py-5 border rounded-xl">
                 <textarea
                     name="description"
@@ -200,7 +317,6 @@ export default function ReviewInput({
                 />
                 <input
                     type="file"
-                    name="images"
                     id="images"
                     multiple
                     onChange={onImageChange}
@@ -222,24 +338,30 @@ export default function ReviewInput({
             <div className="grid md:flex md:justify-between md:items-start gap-3">
                 <div className="flex flex-wrap gap-2">
                     {imagesFromUpload &&
-                        imagesFromUpload.map((image, i) => (
-                            <div key={i} className="relative">
-                                <Image
-                                    src={URL.createObjectURL(image)}
-                                    alt={image.name}
-                                    width={200}
-                                    height={200}
-                                    className="w-20 h-20 object-cover rounded"
-                                />
-                                <button
-                                    type="button"
-                                    className="absolute -top-2 -right-2.5 w-min h-min p-1 text-white bg-red-500 rounded-full z-40"
-                                    onClick={() => handleDeleteImage(i)}
+                        imagesFromUpload.map((image, i) =>
+                            previewUrls[i] ? (
+                                <div
+                                    key={`${image.name}-${i}`}
+                                    className="relative"
                                 >
-                                    <IoClose className="text-lg" />
-                                </button>
-                            </div>
-                        ))}
+                                    <Image
+                                        unoptimized
+                                        src={previewUrls[i]}
+                                        alt={image.name}
+                                        width={200}
+                                        height={200}
+                                        className="w-20 h-20 object-cover rounded"
+                                    />
+                                    <button
+                                        type="button"
+                                        className="absolute -top-2 -right-2.5 w-min h-min p-1 text-white bg-red-500 rounded-full z-40"
+                                        onClick={() => handleDeleteImage(i)}
+                                    >
+                                        <IoClose className="text-lg" />
+                                    </button>
+                                </div>
+                            ) : null,
+                        )}
                 </div>
                 <div className="grid md:flex md:justify-end md:items-center gap-3 md:gap-5">
                     <div className="flex items-start gap-2">
