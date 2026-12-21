@@ -206,7 +206,11 @@ export const revokeSession = async (req: IAdminRequest, res: Response) => {
 };
 
 export const setupMfa = async (req: IAdminRequest, res: Response) => {
-    if (!req.admin || !req.adminSession || !req.adminStepUpVersion) {
+    if (
+        !req.admin ||
+        !req.adminSession ||
+        req.adminStepUpVersion === undefined
+    ) {
         res.status(401).json({
             status: "error",
             message: "Unauthorized",
@@ -226,7 +230,11 @@ export const setupMfa = async (req: IAdminRequest, res: Response) => {
 };
 
 export const confirmMfa = async (req: IAdminRequest, res: Response) => {
-    if (!req.admin || !req.adminSession || !req.adminStepUpVersion) {
+    if (
+        !req.admin ||
+        !req.adminSession ||
+        req.adminStepUpVersion === undefined
+    ) {
         res.status(401).json({
             status: "error",
             message: "Unauthorized",
@@ -259,7 +267,11 @@ export const confirmMfa = async (req: IAdminRequest, res: Response) => {
 };
 
 export const disableMfa = async (req: IAdminRequest, res: Response) => {
-    if (!req.admin || !req.adminSession || !req.adminStepUpVersion) {
+    if (
+        !req.admin ||
+        !req.adminSession ||
+        req.adminStepUpVersion === undefined
+    ) {
         res.status(401).json({
             status: "error",
             message: "Unauthorized",
@@ -291,7 +303,11 @@ export const disableMfa = async (req: IAdminRequest, res: Response) => {
 };
 
 export const changePassword = async (req: IAdminRequest, res: Response) => {
-    if (!req.admin || !req.adminSession || !req.adminStepUpVersion) {
+    if (
+        !req.admin ||
+        !req.adminSession ||
+        req.adminStepUpVersion === undefined
+    ) {
         res.status(401).json({
             status: "error",
             message: "Unauthorized",
