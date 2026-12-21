@@ -180,11 +180,21 @@ export interface IWishlist extends BaseSchema {
     >;
 }
 
+export interface IOrderCoupon {
+    code: string;
+    kind: string;
+    amount: number;
+    discountMinor: number;
+}
+
 export interface IOrder extends BaseSchema {
     orderId: string;
     isSuccess: boolean | null;
     deliveryStatus: DeliveryStatus;
     estimatedDelivery: string;
     trackingNumber: string;
+    totalMinor: number | null;
+    currency: string | null;
+    coupon: IOrderCoupon | null;
     cartItems: ICart[];
 }

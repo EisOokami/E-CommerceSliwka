@@ -116,10 +116,10 @@ export function product(data: ProductDto): IProduct {
             }));
         }),
         productInfo: {
-            id: data.productInfos?.[0].id ?? data.id,
-            delivery: data.productInfos?.[0].delivery ?? "",
-            inStore: data.productInfos?.[0].inStore ?? "",
-            guaranteed: data.productInfos?.[0].guaranteed ?? "",
+            id: data.productInfos?.[0]?.id ?? data.id,
+            delivery: data.productInfos?.[0]?.delivery ?? "",
+            inStore: data.productInfos?.[0]?.inStore ?? "",
+            guaranteed: data.productInfos?.[0]?.guaranteed ?? "",
         },
         productSpecs: data.productSpecifications ?? [],
         detailedSpecifications: (data.productSpecificationGroups ?? []).map(
@@ -205,6 +205,9 @@ export function order(data: OrderDto, items: ICart[]): IOrder {
         deliveryStatus: data.deliveryStatus,
         estimatedDelivery: data.estimatedDelivery ?? "",
         trackingNumber: data.trackingNumber ?? "",
+        totalMinor: data.totalMinor ?? null,
+        currency: data.currency ?? null,
+        coupon: data.coupon ?? null,
         cartItems: items,
     };
 }

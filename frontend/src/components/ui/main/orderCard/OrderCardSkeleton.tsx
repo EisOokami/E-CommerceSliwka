@@ -1,36 +1,31 @@
 export default function OrderCardSkeleton() {
     return (
-        <div className="text-left w-full bg-white border border-gray-100 rounded-xl shadow-sm overflow-hidden animate-pulse">
-            <div className="p-6">
-                <div className="flex flex-col lg:flex-row justify-between lg:items-center gap-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                        <div className="space-y-2">
-                            <div className="w-48 md:w-64 h-5 bg-gray-200 rounded"></div>
-                            <div className="flex items-center gap-2">
-                                <div className="w-4 h-4 bg-gray-200 rounded"></div>
-                                <div className="w-24 h-4 bg-gray-200 rounded"></div>
-                            </div>
+        <div className="w-full animate-pulse overflow-hidden rounded-xl border border-gray-200 bg-white text-left shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <div className="p-4 sm:px-6 sm:py-5">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center sm:gap-4">
+                    <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <div className="h-5 w-40 rounded-md bg-gray-200 sm:w-52"></div>
+                            <div className="h-6 w-24 rounded-full bg-gray-100"></div>
                         </div>
-                        <div className="w-28 h-6 bg-gray-200 rounded-full"></div>
-                    </div>
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                        <div className="text-right space-y-1">
-                            <div className="w-10 h-3 bg-gray-200 rounded ml-auto"></div>
-                            <div className="w-20 h-6 bg-gray-200 rounded ml-auto"></div>
+                        <div className="flex items-center gap-2">
+                            <div className="h-3.5 w-3.5 rounded bg-gray-200"></div>
+                            <div className="h-3.5 w-32 rounded bg-gray-100"></div>
                         </div>
                     </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-4 mt-4">
-                    <div className="flex items-center gap-1">
-                        <div className="w-4 h-4 bg-gray-200 rounded"></div>
-                        <div className="w-16 h-4 bg-gray-200 rounded"></div>
+                    <div className="flex items-baseline justify-between border-t border-gray-100 pt-2.5 sm:block sm:border-0 sm:pt-0 sm:text-right">
+                        <div className="h-3 w-9 rounded bg-gray-100 sm:ml-auto"></div>
+                        <div className="mt-1 h-6 w-20 rounded-md bg-gray-200 sm:ml-auto"></div>
                     </div>
-                    <div className="w-28 h-4 bg-gray-200 rounded"></div>
-                    <div className="w-32 h-4 bg-gray-200 rounded"></div>
                 </div>
-                <div className="flex items-center gap-2 mt-4">
-                    <div className="w-4 h-4 bg-gray-200 rounded"></div>
-                    <div className="w-20 h-4 bg-gray-200 rounded"></div>
+                <div className="mt-3.5 flex flex-wrap items-center gap-3">
+                    <div className="h-3.5 w-16 rounded bg-gray-100"></div>
+                    <div className="h-3.5 w-32 rounded bg-gray-100"></div>
+                    <div className="h-3.5 w-28 rounded bg-gray-100"></div>
+                </div>
+                <div className="mt-3.5 flex items-center gap-2">
+                    <div className="h-4 w-4 rounded bg-gray-200"></div>
+                    <div className="h-3.5 w-20 rounded bg-gray-100"></div>
                 </div>
             </div>
         </div>

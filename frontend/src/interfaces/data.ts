@@ -242,12 +242,22 @@ export interface UserDto extends BaseDto {
     requiresTermsAcceptance?: boolean;
 }
 
+export interface OrderCouponDto {
+    code: string;
+    kind: string;
+    amount: number;
+    discountMinor: number;
+}
+
 export interface OrderDto extends BaseDto {
     orderId: string;
     isSuccess: boolean | null;
     deliveryStatus: DeliveryStatus;
     estimatedDelivery: string | null;
     trackingNumber: string | null;
+    totalMinor?: number | null;
+    currency?: string | null;
+    coupon?: OrderCouponDto | null;
     cartItems: {
         id: string;
         quantity: number;
