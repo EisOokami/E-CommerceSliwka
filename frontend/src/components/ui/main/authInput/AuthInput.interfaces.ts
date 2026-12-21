@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes } from "react";
+import type { InputHTMLAttributes, ReactNode } from "react";
 
 export interface AuthInputProps extends Pick<
     InputHTMLAttributes<HTMLInputElement>,
@@ -8,6 +8,7 @@ export interface AuthInputProps extends Pick<
     | "required"
     | "disabled"
     | "pattern"
+    | "placeholder"
 > {
     defaultValue?: string | number;
     zodErrorMsg: string[] | undefined;
@@ -15,6 +16,7 @@ export interface AuthInputProps extends Pick<
     name: string;
     type?: string;
     labelValue: string;
+    labelAction?: ReactNode;
     containerClassName?: string;
     inputClassName?: string;
     labelClassName?: string;
