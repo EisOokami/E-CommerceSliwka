@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger.js";
 import * as imageStorageService from "../services/imageStorage.service.js";
 import { startAdminSessionCleanup } from "./adminSessionCleanup.js";
 
@@ -7,7 +8,10 @@ export async function cleanupFiles() {
             await imageStorageService.removeStoredFile(file.fileUrl);
             await imageStorageService.finishFileDeletion(file.fileUrl);
         } catch {
-            console.error("File cleanup failed; queued for retry");
+            logger.error(
+                { event: "upload.cleanup_failed" },
+                "File cleanup failed; queued for retry",
+            );
         }
     }
 }

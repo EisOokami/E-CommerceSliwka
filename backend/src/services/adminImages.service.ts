@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { fileDeletions, files, products } from "../db/schema.js";
 import { type IAdminRequest } from "../types/types.js";
@@ -132,7 +132,11 @@ export const deleteImage = async (id: string, req: IAdminRequest) => {
     });
 };
 
-export const listFiles = async () => {
+export const listFiles = async (productId?: string) => {
+    if (!productId) {
+        return [];
+    }
+
     const filesData = await db
         .select({
             id: files.id,
@@ -145,7 +149,12 @@ export const listFiles = async () => {
         .where(
             and(
                 sql`${files.uploaderId} is null`,
+                sql`${files.reviewId} is null`,
                 sql`${files.mimeType} like 'image/%'`,
+                or(
+                    eq(files.productId, productId),
+                    sql`${files.id} = (select ${products.imageId} from ${products} where ${products.id} = ${productId})`,
+                ),
             ),
         )
         .orderBy(desc(files.createdAt))

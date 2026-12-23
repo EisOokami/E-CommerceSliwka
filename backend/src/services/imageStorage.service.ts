@@ -7,6 +7,10 @@ import sharp from "sharp";
 import { db } from "../db/index.js";
 import { fileDeletions } from "../db/schema.js";
 import { ApiError } from "../utils/apiError.js";
+import { logger } from "../utils/logger.js";
+
+sharp.cache(false);
+sharp.concurrency(1);
 
 const allowed = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -46,9 +50,25 @@ export const storeProductImage = async (file: Express.Multer.File) => {
             animated: false,
         })
             .rotate()
+            .resize({
+                width: 2048,
+                height: 2048,
+                fit: "inside",
+                withoutEnlargement: true,
+            })
             .webp({ quality: 85 })
             .toBuffer();
-    } catch {
+    } catch (error) {
+        logger.warn(
+            {
+                err: error,
+                event: "image.processing_failed",
+                mimeType: file.mimetype,
+                sizeBytes: file.size,
+            },
+            "Image processing failed",
+        );
+
         throw new ApiError({
             statusCode: 415,
             message: "Image is corrupted or exceeds the pixel limit",

@@ -52,6 +52,16 @@ function createPermissionGuard(
             return;
         }
 
+        req.log.warn(
+            {
+                audit: true,
+                event: "security.authorization_failed",
+                operation: "adminPermission",
+                missing,
+            },
+            "Authorization denied",
+        );
+
         res.status(403).json({
             status: "error",
             message:

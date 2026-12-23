@@ -71,9 +71,9 @@ export const filesValidation = async (
                         try {
                             await promises.unlink(file.path);
                         } catch (error) {
-                            console.error(
-                                `Failed to delete file "${file.path}":`,
-                                error,
+                            req.log.error(
+                                { err: error, event: "upload.cleanup_failed" },
+                                "Failed to delete rejected upload",
                             );
                         }
                     }),

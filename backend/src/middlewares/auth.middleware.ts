@@ -39,6 +39,15 @@ export async function authenticateToken(
 
         next();
     } catch {
+        req.log.warn(
+            {
+                audit: true,
+                event: "auth.token_rejected",
+                reason: "invalid_or_expired",
+            },
+            "Access token rejected",
+        );
+
         res.status(401).json({
             status: "error",
             message: "Invalid or expired token",

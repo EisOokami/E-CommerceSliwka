@@ -4,9 +4,14 @@ import * as adminImagesService from "../services/adminImages.service.js";
 import { uuidSchema } from "../validators/validators.js";
 
 export const listImages = async (req: IAdminRequest, res: Response) => {
-    const response = await adminImagesService.listFiles();
+    const productId =
+        typeof req.query.productId === "string" && req.query.productId.trim()
+            ? uuidSchema.parse(req.query.productId.trim())
+            : undefined;
 
-    res.status(201).json(response);
+    const response = await adminImagesService.listFiles(productId);
+
+    res.status(200).json(response);
 };
 
 export const uploadImage = async (req: IAdminRequest, res: Response) => {

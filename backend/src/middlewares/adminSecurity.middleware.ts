@@ -16,6 +16,15 @@ const signature = (value: string) => {
     return createHmac("sha256", key).update(value).digest("hex");
 };
 
+function rejectAdminRequest(req: Request, message: string): never {
+    req.log.warn(
+        { audit: true, event: "security.csrf_rejected", reason: message },
+        "CSRF validation failed",
+    );
+
+    throw new ApiError({ statusCode: 403, message });
+}
+
 export function adminSecurity(req: Request, res: Response, next: NextFunction) {
     res.setHeader("Cache-Control", "no-store");
 
@@ -28,7 +37,7 @@ export function adminSecurity(req: Request, res: Response, next: NextFunction) {
         .map((value) => value.trim());
 
     if (req.headers.origin && !origins.includes(req.headers.origin)) {
-        throw new ApiError({ statusCode: 403, message: "Untrusted origin" });
+        rejectAdminRequest(req, "Untrusted origin");
     }
 
     if (["GET", "HEAD", "OPTIONS"].includes(req.method)) {
@@ -36,14 +45,14 @@ export function adminSecurity(req: Request, res: Response, next: NextFunction) {
     }
 
     if (!req.headers.origin || !origins.includes(req.headers.origin)) {
-        throw new ApiError({ statusCode: 403, message: "Untrusted origin" });
+        rejectAdminRequest(req, "Untrusted origin");
     }
 
     const cookie: unknown = req.cookies?.admin_csrf;
     const header = req.get("x-csrf-token");
 
     if (typeof cookie !== "string" || cookie !== header) {
-        throw new ApiError({ statusCode: 403, message: "Invalid CSRF token" });
+        rejectAdminRequest(req, "Invalid CSRF token");
     }
 
     const [value, mac, extra] = cookie.split(".");
@@ -56,7 +65,7 @@ export function adminSecurity(req: Request, res: Response, next: NextFunction) {
         !/^[a-f0-9]{64}$/.test(mac) ||
         !timingSafeEqual(Buffer.from(mac), Buffer.from(signature(value)))
     ) {
-        throw new ApiError({ statusCode: 403, message: "Invalid CSRF token" });
+        rejectAdminRequest(req, "Invalid CSRF token");
     }
 
     next();
