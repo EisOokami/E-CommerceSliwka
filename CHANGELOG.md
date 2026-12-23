@@ -1,5 +1,16 @@
 # Changelog
 
+# [0.20.0](https://github.com/EisOokami/E-CommerceSliwka/compare/v0.19.0...v0.20.0) (2026-12-23)
+
+
+### Features
+
+* Added checkout session cancellation, coupon discount details in order history and Stripe image URL validation ([367734e](https://github.com/EisOokami/E-CommerceSliwka/commit/367734e0c2bdba9568e36ea0d10c481eab341a7d))
+* Added CLI script for creating the initial super admin account ([3120664](https://github.com/EisOokami/E-CommerceSliwka/commit/31206647368c51275d36cb306b7169e3c32a6692))
+* Added Dockerfile, Docker Compose and Grafana/Loki/Promtail log monitoring stack ([23d82b6](https://github.com/EisOokami/E-CommerceSliwka/commit/23d82b69e10a4bfb10dda87ba5ba1501f5f84d92))
+* Added showOnHome product flag, productInfos validation and admin catalog updates ([ed9a411](https://github.com/EisOokami/E-CommerceSliwka/commit/ed9a411be8b72f5c86c55e4a7f6ab7d55f462300))
+* Added structured Pino logging, security audit middleware and BFF client IP forwarding ([4e7d82d](https://github.com/EisOokami/E-CommerceSliwka/commit/4e7d82d0b48ff3d05b3a2316649b2857a1cbe320))
+
 # [0.19.0](https://github.com/EisOokami/E-CommerceSliwka/compare/v0.18.0...v0.19.0) (2026-12-21)
 
 
