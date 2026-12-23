@@ -376,8 +376,45 @@ export const list = async (
             .limit(input.pageSize)
             .offset((input.page - 1) * input.pageSize);
 
+        const reviewIds = rows.map((row) => row.id);
+        const reviewFiles = reviewIds.length
+            ? await db
+                  .select({
+                      id: files.id,
+                      fileUrl: files.fileUrl,
+                      filename: files.filename,
+                      reviewId: files.reviewId,
+                  })
+                  .from(files)
+                  .where(inArray(files.reviewId, reviewIds))
+                  .orderBy(asc(files.sortOrder), asc(files.createdAt))
+            : [];
+
+        const imagesByReview = new Map<
+            string,
+            { id: string; fileUrl: string; filename: string }[]
+        >();
+
+        for (const file of reviewFiles) {
+            if (!file.reviewId) {
+                continue;
+            }
+
+            const existing = imagesByReview.get(file.reviewId) ?? [];
+
+            existing.push({
+                id: file.id,
+                fileUrl: file.fileUrl,
+                filename: file.filename,
+            });
+            imagesByReview.set(file.reviewId, existing);
+        }
+
         return {
-            data: rows,
+            data: rows.map((row) => ({
+                ...row,
+                images: imagesByReview.get(row.id) ?? [],
+            })),
             total: countData.total,
             page: input.page,
             pageSize: input.pageSize,
