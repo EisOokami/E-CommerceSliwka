@@ -12,7 +12,8 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",
     "db:migrate": "node scripts/migrate.mjs",
-    "db:initialize": "node scripts/migrate.mjs --initialize"
+    "db:initialize": "node scripts/migrate.mjs --initialize",
+    "admin:create": "node dist/cli/createAdmin.js"
   },
   "keywords": [],
   "author": "",
