@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger.js";
 import { and, eq, lt, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { users } from "../db/schema.js";
@@ -43,7 +44,8 @@ const cleanupUnconfirmedAccounts = async () => {
                 }
             });
         } catch {
-            console.error(
+            logger.error(
+                { event: "retention.cleanup_failed" },
                 "Unconfirmed account cleanup failed; will retry on next interval",
             );
         }

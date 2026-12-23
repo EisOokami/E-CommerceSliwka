@@ -11,7 +11,7 @@ import { verifyCsrf } from "../middlewares/csrf.middleware.js";
 
 const singleUploadLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 3,
+    limit: 15,
     message: {
         status: 429,
         error: "Too many requests",
@@ -23,7 +23,7 @@ const singleUploadLimiter = rateLimit({
 
 const multipleUploadLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 3,
+    limit: 10,
     message: {
         status: 429,
         error: "Too many requests",

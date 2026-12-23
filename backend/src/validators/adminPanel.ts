@@ -77,6 +77,7 @@ export const productSchema = productRelationsSchema.extend({
         .regex(/^#[A-Fa-f0-9]{6}$/, "Color must be a valid HEX value")
         .nullable(),
     visibility: z.enum(visibilityEnum.enumValues),
+    showOnHome: z.boolean().default(false),
     isDiscount: z.boolean().default(false),
     discountedPrice: z
         .string()
@@ -86,6 +87,28 @@ export const productSchema = productRelationsSchema.extend({
             "Price exceeds the checkout limit",
         )
         .default("0"),
+    productInfos: z
+        .array(
+            z.object({
+                delivery: z
+                    .string()
+                    .trim()
+                    .min(1, "Delivery is required")
+                    .max(255, "Delivery must be less than 255 characters"),
+                inStore: z
+                    .string()
+                    .trim()
+                    .min(1, "Store availability is required")
+                    .max(255, "In store must be less than 255 characters"),
+                guaranteed: z
+                    .string()
+                    .trim()
+                    .min(1, "Warranty is required")
+                    .max(255, "Guaranteed must be less than 255 characters"),
+            }),
+        )
+        .min(1, "Delivery / warranty is required")
+        .max(1, "Only one delivery / warranty entry is allowed"),
 });
 
 export const orderSchema = z.object({

@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import helmet from "helmet";
 import { adminSecurity } from "../middlewares/adminSecurity.middleware.js";
+import { securityAudit } from "../middlewares/securityAudit.middleware.js";
 import auth from "./adminAuth.route.js";
 import panel from "./adminPanel.route.js";
 import audit from "./audit.route.js";
@@ -17,6 +18,7 @@ export const createAdminRouter = () => {
         helmet(),
         cookieParser(),
         json({ limit: "128kb" }),
+        securityAudit(),
         adminSecurity,
     );
     router.use(

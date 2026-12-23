@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger.js";
 import * as sessionService from "../services/session.service.js";
 
 export function startAdminSessionCleanup(
@@ -15,7 +16,8 @@ export function startAdminSessionCleanup(
         running = cleanup()
             .then(() => undefined)
             .catch(() => {
-                console.error(
+                logger.error(
+                    { event: "job.failed" },
                     "Admin session cleanup failed; will retry on next interval",
                 );
             })

@@ -80,8 +80,20 @@ export interface PaymentGateway {
         orderId: string;
         email: string;
         expiresAt: number;
-        lines: { name: string; amount: number }[];
+        lines: { name: string; amount: number; imageUrl?: string | undefined }[];
     }): Promise<PaymentSession>;
     retrieve(id: string): Promise<PaymentSession>;
     expire(id: string): Promise<unknown>;
+}
+
+export type AuditReason =
+    | "suspicious_query"
+    | "suspicious_body"
+    | "suspicious_path"
+    | "suspicious_user_agent"
+    | "rate_limit_exceeded"
+    | "not_found";
+
+export interface RequestWithAuditFlag extends Request {
+    flaggedSuspicious?: boolean;
 }

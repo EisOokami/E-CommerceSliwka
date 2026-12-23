@@ -26,6 +26,15 @@ export async function authenticateAdminSession(
         const result = await sessionService.validateAndTouch(rawToken);
 
         if (!result.valid) {
+            req.log.warn(
+                {
+                    audit: true,
+                    event: "auth.token_rejected",
+                    reason: "invalid_or_expired_session",
+                },
+                "Admin session rejected",
+            );
+
             res.status(401).json({
                 status: "error",
                 message: "Session is invalid or has expired",

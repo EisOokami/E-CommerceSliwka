@@ -14,11 +14,11 @@ export const bootstrapAdmin = async (input: unknown) => {
     return await db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(73294101)`);
 
-        const adminData = !!tx.query.admins.findFirst({
+        const adminData = !!(await tx.query.admins.findFirst({
             columns: {
                 id: true,
             },
-        });
+        }));
 
         if (adminData) {
             throw new ApiError({

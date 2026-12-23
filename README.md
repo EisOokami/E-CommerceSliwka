@@ -51,7 +51,7 @@ The repository contains two applications:
 - [Node.js](https://nodejs.org/) 22 or newer with npm
 - [PostgreSQL](https://www.postgresql.org/) 18 or newer (the schema uses the built-in `uuidv7()` function)
 - A [Stripe](https://stripe.com/) account; a test secret key is enough for development
-- Optional: a Google OAuth client (Google sign-in), an SMTP mailbox (verification emails) and a [Gemini API key](https://ai.google.dev/) (AI helpers)
+- Optional: a Google OAuth client (Google sign-in), an SMTP mailbox (verification emails), a [Gemini API key](https://ai.google.dev/) (AI helpers) and [Docker](https://www.docker.com/) with Docker Compose (for running the API, PostgreSQL and log monitoring with Grafana, Loki and Promtail)
 
 <h3>Cloning</h3>
 
@@ -77,6 +77,7 @@ npm --prefix frontend install
 | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NODE_ENV`, `PORT`                                                | Runtime mode and API port (`3001`)                                                                                                                                                                                                                                                 |
 | `DATABASE_URL`                                                    | PostgreSQL connection string, e.g. `postgres://user:password@localhost:5432/sliwka`                                                                                                                                                                                                |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`               | Docker Compose only: credentials for the PostgreSQL container; `docker-compose.yml` builds `DATABASE_URL` from them                                                                                                                                                                |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`                         | Secrets for signing customer access and refresh tokens                                                                                                                                                                                                                             |
 | `CSRF_SECRET`                                                     | Secret for CSRF tokens                                                                                                                                                                                                                                                             |
 | `COOKIE_SECRET`                                                   | Secret for signed admin cookies, at least 32 characters                                                                                                                                                                                                                            |
@@ -94,6 +95,9 @@ npm --prefix frontend install
 | `UPLOAD_DIR`, `MAX_IMAGE_BYTES`                                   | Where uploaded images are stored (`./uploads`) and the size limit (5 MB by default)                                                                                                                                                                                                |
 | `TRUST_PROXY`                                                     | Comma-separated addresses or subnets of trusted proxies in front of the API, e.g. the Next.js server (`loopback`, `172.18.0.0/16`). Only these may set `X-Forwarded-For`; takes precedence over `TRUST_PROXY_HOPS`                                                                 |
 | `TRUST_PROXY_HOPS`                                                | Legacy: number of trusted hops. Spoofable if the API is reachable directly, prefer `TRUST_PROXY`                                                                                                                                                                                   |
+| `LOG_LEVEL`, `LOG_FILE`, `LOG_RETENTION_DAYS`                     | Log level and optional log file. With `LOG_FILE=./logs/app.log` (Docker Compose sets `/var/logs/app/app.log` automatically) the API writes one file per day (`app-YYYY-MM-DD.log`), which Promtail sends to Grafana, and deletes files older than `LOG_RETENTION_DAYS` (default `30`) |
+
+For Docker Compose, create a `.env` file in the repository root combining `backend/.env.example` and `.env.example` (Grafana settings: `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD`, `GRAFANA_ALLOW_SIGN_UP`, `GRAFANA_INSTALL_PLUGINS`).
 
 **Frontend** (`frontend/.env`, commented template: `frontend/.env.example`)
 
@@ -144,6 +148,34 @@ npm --prefix frontend run dev
 
 Open [http://localhost:3000](http://localhost:3000) for the store and [http://localhost:3000/admin](http://localhost:3000/admin) for the admin panel.
 
+<h3>Starting with Docker (API, PostgreSQL and log monitoring)</h3>
+
+Create a root `.env` from `backend/.env.example` and `.env.example`, then fill in the required values (including `POSTGRES_PASSWORD` and `GRAFANA_ADMIN_PASSWORD`):
+
+```bash
+docker compose up -d --build
+```
+
+On the first run, initialize the database schema:
+
+```bash
+docker compose exec backend npm run db:initialize
+```
+
+Start the frontend locally (it connects to `http://localhost:3001`):
+
+```bash
+npm --prefix frontend run dev
+```
+
+| Service  | Address                                       |
+| -------- | --------------------------------------------- |
+| Store    | [http://localhost:3000](http://localhost:3000) |
+| API      | [http://localhost:3001](http://localhost:3001) |
+| Grafana  | [http://localhost:3200](http://localhost:3200) |
+
+Grafana comes preloaded with the "Express Backend - Security Audit" dashboard. Loki (`3100`) and Grafana (`3200`) are published on `127.0.0.1` only.
+
 <h3>Useful scripts</h3>
 
 | Where       | Command                              | What it does                           |
@@ -180,12 +212,15 @@ Open [http://localhost:3000](http://localhost:3000) for the store and [http://lo
 - **[Multer](https://github.com/expressjs/multer)**, **[file-type](https://github.com/sindresorhus/file-type)** and **[Sharp](https://sharp.pixelplumbing.com/)** for image uploads
 - **[Nodemailer](https://nodemailer.com/)** for emails
 - **[Helmet](https://helmetjs.github.io/)**, **[express-rate-limit](https://github.com/express-rate-limit/express-rate-limit)**, **[hpp](https://github.com/analog-nico/hpp)**, **[host-validation](https://github.com/brannondorsey/host-validation)**
+- **[Pino](https://getpino.io/)** for logging
 - **[Zod](https://zod.dev/)** with **[drizzle-zod](https://orm.drizzle.team/docs/zod)** for validation
 
 > See [backend/package.json](./backend/package.json)
 
 #### **Utils**
 
+- Infrastructure: **[Docker Compose](https://docs.docker.com/compose/)**
+- Monitoring: **[Grafana](https://grafana.com/)**, **[Loki](https://grafana.com/oss/loki/)**, **[Promtail](https://grafana.com/docs/loki/latest/send-data/promtail/)**
 - Releases: **[semantic-release](https://semantic-release.gitbook.io/)**
 - Code style: **[ESLint](https://eslint.org/)**, **[Prettier](https://prettier.io/)**
 

@@ -176,6 +176,11 @@ export const login = async (
             "requiresMfa" in response &&
             "tempToken" in response
         ) {
+            req.log.info(
+                { event: "auth.challenge_created", method: "totp" },
+                "Login challenge created",
+            );
+
             res.status(200).json({
                 status: "success",
                 message: response.message,
@@ -203,6 +208,16 @@ export const login = async (
                 maxAge: 7 * 24 * 60 * 60 * 1000,
             });
 
+            req.log.info(
+                {
+                    event: "auth.login_success",
+                    audit: true,
+                    userId: response.user.id,
+                    method: "password",
+                },
+                "Operation completed",
+            );
+
             res.status(200).json({
                 status: "success",
                 message: "User logged in successfully",
@@ -211,9 +226,13 @@ export const login = async (
             });
 
             sendLoginNotificationEmail(response.user, req).catch((error) => {
-                console.error(
-                    "Login notification email failed",
-                    error instanceof Error ? error.name : "UnknownError",
+                req.log.warn(
+                    {
+                        err: error,
+                        event: "email.delivery_failed",
+                        operation: "loginNotification",
+                    },
+                    "Email delivery failed",
                 );
             });
         }
@@ -231,6 +250,20 @@ export const login = async (
             });
 
             return;
+        }
+
+        if (
+            error instanceof ApiError &&
+            (error.statusCode === 401 || error.statusCode === 403)
+        ) {
+            req.log.warn(
+                {
+                    audit: true,
+                    event: "auth.login_failed",
+                    operation: "login",
+                },
+                "Authentication rejected",
+            );
         }
 
         next(error);
@@ -469,9 +502,14 @@ export const googleAuthCallback = async (req: Request, res: Response) => {
 
         res.redirect(response.redirect);
     } catch (error) {
-        console.error(
-            "Authentication request failed",
-            error instanceof Error ? error.name : "UnknownError",
+        req.log.warn(
+            {
+                audit: true,
+                event: "auth.oauth_rejected",
+                operation: "googleAuthCallback",
+                err: error,
+            },
+            "Authentication rejected",
         );
 
         return res.redirect(
@@ -517,9 +555,14 @@ export const googleAuthExchange = async (req: Request, res: Response) => {
             refreshToken: response.refreshToken,
         });
     } catch (error) {
-        console.error(
-            "Authentication request failed",
-            error instanceof Error ? error.name : "UnknownError",
+        req.log.warn(
+            {
+                audit: true,
+                event: "auth.oauth_rejected",
+                operation: "googleAuthExchange",
+                err: error,
+            },
+            "Authentication rejected",
         );
 
         res.status(error instanceof ApiError ? error.statusCode : 500).json({
@@ -552,6 +595,11 @@ export const verifyMfa = async (
             maxAge: 7 * 86400000,
         });
 
+        req.log.info(
+            { event: "auth.login_success", audit: true, method: "totp" },
+            "Operation completed",
+        );
+
         res.status(200).json({
             status: "success",
             message: "User logged in successfully",
@@ -572,6 +620,20 @@ export const verifyMfa = async (
             });
 
             return;
+        }
+
+        if (
+            error instanceof ApiError &&
+            (error.statusCode === 401 || error.statusCode === 403)
+        ) {
+            req.log.warn(
+                {
+                    audit: true,
+                    event: "auth.mfa_failed",
+                    operation: "verifyMfa",
+                },
+                "Authentication rejected",
+            );
         }
 
         next(error);

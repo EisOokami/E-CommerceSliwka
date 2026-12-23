@@ -47,6 +47,7 @@ export const productsQuery = defineQuery({
         quantity: products.quantity,
         color: products.color,
         inStock: { column: products.inStock, kind: "boolean" },
+        showOnHome: { column: products.showOnHome, kind: "boolean" },
         createdAt: { column: products.createdAt, kind: "date" },
     },
     sort: {
@@ -60,6 +61,7 @@ export const productsQuery = defineQuery({
         quantity: products.quantity,
         color: products.color,
         inStock: products.inStock,
+        showOnHome: products.showOnHome,
         createdAt: products.createdAt,
     },
 });

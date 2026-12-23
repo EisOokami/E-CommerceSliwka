@@ -7,6 +7,7 @@ import {
     history,
     createOrder,
     confirm,
+    cancel,
 } from "../controllers/orders.controller.js";
 import rateLimit from "express-rate-limit";
 import { orderConfirmSchema, orderInsertSchema } from "../validators/orders.js";
@@ -54,6 +55,14 @@ router.post(
     verifyCsrf,
     validateData(orderConfirmSchema),
     confirm,
+);
+router.post(
+    "/cancel",
+    confirmLimiter,
+    authenticateToken,
+    verifyCsrf,
+    validateData(orderConfirmSchema),
+    cancel,
 );
 
 export default router;

@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger.js";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import {
     carts,
@@ -166,7 +167,8 @@ export const expireCheckoutSessions = async (sessionIds: string[]) => {
     );
 
     if (results.some((result) => result.status === "rejected")) {
-        console.error(
+        logger.error(
+            { event: "user.checkout_expiry_failed" },
             "Some checkout sessions of a deleted account could not be expired",
         );
     }

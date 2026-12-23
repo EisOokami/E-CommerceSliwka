@@ -130,6 +130,15 @@ export const authorize = async (
             await sessionService.adminPermissionsFor(tx, lockedAdmin.id)
         ).includes(permission)
     ) {
+        req.log.warn(
+            {
+                audit: true,
+                event: "security.authorization_failed",
+                operation: permission,
+            },
+            "Authorization denied",
+        );
+
         throw new ApiError({ statusCode: 403, message: "Forbidden" });
     }
 
@@ -178,6 +187,15 @@ export const mutate = async (
         switch (resource) {
             case "admins": {
                 if (actor.role !== "super_admin") {
+                    req.log.warn(
+                        {
+                            audit: true,
+                            event: "security.authorization_failed",
+                            operation: "superAdminRequired",
+                        },
+                        "Authorization denied",
+                    );
+
                     throw new ApiError({
                         statusCode: 403,
                         message: "Super admin required",
@@ -440,6 +458,21 @@ export const mutate = async (
         return { id: entityId, success: true };
     });
 
+    if (resource === "admins" && validateData && "role" in validateData) {
+        req.log.info(
+            {
+                event: "admin.privileges_changed",
+                audit: true,
+                adminId: req.admin?.id,
+                targetAdminId: result.id,
+                operation,
+                role: validateData.role,
+                permissions: validateData.permissions,
+            },
+            "Operation completed",
+        );
+    }
+
     if (openCheckoutSessions.length) {
         await accountErasureService.expireCheckoutSessions(
             openCheckoutSessions,
@@ -497,6 +530,15 @@ export const revokeAdminSession = async (
         const actor = await authorize(tx, req, "admins.manage", true);
 
         if (actor.role !== "super_admin") {
+            req.log.warn(
+                {
+                    audit: true,
+                    event: "security.authorization_failed",
+                    operation: "superAdminRequired",
+                },
+                "Authorization denied",
+            );
+
             throw new ApiError({
                 statusCode: 403,
                 message: "Super admin required",

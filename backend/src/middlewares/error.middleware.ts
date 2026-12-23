@@ -2,6 +2,7 @@ import { MulterError } from "multer";
 import type { NextFunction, Request, Response } from "express";
 import { ApiError } from "../utils/apiError.js";
 import { ZodError } from "zod";
+import { requestRoute } from "../utils/logger.js";
 
 export function errorMiddleware(
     error: unknown,
@@ -16,6 +17,16 @@ export function errorMiddleware(
     }
 
     if (error instanceof MulterError) {
+        req.log.warn(
+            {
+                err: error,
+                code: error.code,
+                event: "upload.multer_error",
+                route: requestRoute(req),
+            },
+            "Multipart upload rejected",
+        );
+
         res.status(error.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({
             status: "error",
             message:
@@ -94,9 +105,9 @@ export function errorMiddleware(
         return;
     }
 
-    console.error(
-        "Request failed",
-        error instanceof Error ? error.name : "UnknownError",
+    req.log.error(
+        { err: error, event: "request.failed", route: requestRoute(req) },
+        "Unhandled request failure",
     );
 
     res.status(500).json({ status: "error", message: "Internal server error" });

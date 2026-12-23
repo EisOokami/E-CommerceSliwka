@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { fileDeletions, files, reviews, users } from "../db/schema.js";
 import { ApiError } from "../utils/apiError.js";
+import { logger } from "../utils/logger.js";
 import * as imageStorageService from "./imageStorage.service.js";
 
 export const uploadMultiple = async (
@@ -25,6 +26,7 @@ export const uploadMultiple = async (
     try {
         for (const file of filesArg) {
             stored.push(await imageStorageService.storeProductImage(file));
+            (file as { buffer: Buffer }).buffer = Buffer.alloc(0);
         }
 
         return await db.transaction(async (tx) => {
@@ -140,6 +142,11 @@ export const uploadMultiple = async (
             }));
         });
     } catch (error) {
+        logger.error(
+            { err: error, event: "upload.failed", field, reviewId },
+            "File upload failed",
+        );
+
         await Promise.allSettled(
             stored.map((image) =>
                 imageStorageService.removeStoredFile(image.fileUrl),

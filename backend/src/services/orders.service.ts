@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger.js";
 import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { type z } from "zod";
@@ -73,9 +74,43 @@ export const getOrderHistory = async (
         });
     }
 
+    const stripeIds = rows.map((order) => order.stripeId);
+    const redemptions = stripeIds.length
+        ? await db
+              .select({
+                  stripeId: couponRedemptions.stripeId,
+                  discountMinor: couponRedemptions.discountMinor,
+                  code: coupons.code,
+                  kind: coupons.kind,
+                  amount: coupons.amount,
+              })
+              .from(couponRedemptions)
+              .innerJoin(coupons, eq(couponRedemptions.couponId, coupons.id))
+              .where(inArray(couponRedemptions.stripeId, stripeIds))
+        : [];
+
+    const couponByStripeId = new Map<
+        string,
+        { code: string; kind: string; amount: number; discountMinor: number }
+    >();
+
+    for (const redemption of redemptions) {
+        if (!redemption.stripeId) {
+            continue;
+        }
+
+        couponByStripeId.set(redemption.stripeId, {
+            code: redemption.code,
+            kind: redemption.kind,
+            amount: redemption.amount,
+            discountMinor: redemption.discountMinor,
+        });
+    }
+
     const data = await Promise.all(
         rows.map(async (order) => ({
             ...order,
+            coupon: couponByStripeId.get(order.stripeId) ?? null,
             cartItems: await Promise.all(
                 order.cartItems.map(async (item) => ({
                     ...item,
@@ -244,14 +279,17 @@ export const createOrder = async (
                     });
                 }
 
-                lines.push({
-                    name: `${product.name} x ${cart.quantity}`,
-                    amount: price * cart.quantity,
-                });
-
                 const snapshot = await tx.query.products.findFirst({
                     where: eq(products.id, product.id),
                     with: { image: true },
+                });
+
+                lines.push({
+                    name: `${product.name} x ${cart.quantity}`,
+                    amount: price * cart.quantity,
+                    ...(snapshot?.image?.fileUrl
+                        ? { imageUrl: snapshot.image.fileUrl }
+                        : {}),
                 });
 
                 items.push({
@@ -394,7 +432,8 @@ export const createOrder = async (
     } catch (error) {
         if (sessionId) {
             await gateway.expire(sessionId).catch(() => {
-                console.error(
+                logger.error(
+                    { event: "checkout.compensation_failed" },
                     "Checkout compensation failed; payment session requires reconciliation",
                 );
             });
@@ -554,4 +593,47 @@ export const confirm = async (
 
         return { isSuccess: paid };
     });
+};
+
+export const cancelCheckout = async (
+    userId: string,
+    stripeId: string,
+    gateway: PaymentGateway = paymentGateway,
+) => {
+    const known = await db.query.orders.findFirst({
+        where: and(eq(orders.userId, userId), eq(orders.stripeId, stripeId)),
+    });
+
+    if (!known) {
+        throw new ApiError({ statusCode: 404, message: "Order not found" });
+    }
+
+    if (known.isSuccess) {
+        return { isCancelled: false };
+    }
+
+    if (known.deliveryStatus === "Cancelled" && !known.stockReserved) {
+        return { isCancelled: true };
+    }
+
+    const session = await gateway.retrieve(stripeId);
+
+    const paid =
+        session.payment_status === "paid" ||
+        (session.payment_status === "no_payment_required" &&
+            session.status === "complete");
+
+    if (paid) {
+        await confirm(userId, stripeId, gateway);
+
+        return { isCancelled: false };
+    }
+
+    if (session.status === "open") {
+        await gateway.expire(stripeId);
+    }
+
+    const result = await confirm(userId, stripeId, gateway);
+
+    return { isCancelled: !result.isSuccess };
 };

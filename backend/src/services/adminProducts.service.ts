@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, ne } from "drizzle-orm";
 import { db } from "../db/index.js";
 import {
     files,
@@ -273,12 +273,18 @@ export const mutateProduct = async (
             ...new Set([input.imageId, ...(input.galleryIds ?? [])]),
         ].sort()) {
             const file = await adminImagesService.lockFile(tx, fileId);
+            const isKeepingCurrentMainImage =
+                !!product &&
+                fileId === input.imageId &&
+                fileId === product.imageId;
 
             if (
                 !file ||
                 file.reviewId ||
                 file.uploaderId ||
-                (file.productId && file.productId !== id)
+                (file.productId &&
+                    file.productId !== id &&
+                    !isKeepingCurrentMainImage)
             ) {
                 throw new ApiError({
                     statusCode: 409,
@@ -342,10 +348,46 @@ export const mutateProduct = async (
             for (const [sortOrder, fileId] of input.galleryIds.entries()) {
                 await tx
                     .update(files)
-                    .set({ productId: id, imageRole: "slider", sortOrder })
+                    .set({ productId: row.id, imageRole: "slider", sortOrder })
                     .where(eq(files.id, fileId));
             }
         }
+
+        if (
+            product &&
+            product.imageId !== input.imageId &&
+            !(input.galleryIds ?? []).includes(product.imageId)
+        ) {
+            await tx
+                .update(files)
+                .set({ productId: null, imageRole: null })
+                .where(
+                    and(
+                        eq(files.id, product.imageId),
+                        eq(files.productId, row.id),
+                    ),
+                );
+        }
+
+        const otherProductUsesMainImage = !!(await tx.query.products.findFirst({
+            columns: {
+                id: true,
+            },
+            where: (products, { and, eq, ne }) =>
+                and(
+                    eq(products.imageId, input.imageId),
+                    ne(products.id, row.id),
+                ),
+        }));
+
+        await tx
+            .update(files)
+            .set({
+                productId: otherProductUsesMainImage ? null : row.id,
+                imageRole: "main",
+                sortOrder: 0,
+            })
+            .where(eq(files.id, input.imageId));
 
         if (input.productVariants) {
             await tx

@@ -1,3 +1,4 @@
+import { logger } from "../logger.js";
 import { UAParser } from "ua-parser-js";
 import type { Request } from "express";
 import { emailTemplate } from "./emailTemplate.js";
@@ -73,13 +74,16 @@ export const sendLoginNotificationEmail = async (
     };
 
     await new Promise<void>((resolve, reject) => {
-        transporter.sendMail(mailOptions, (error, info) => {
+        transporter.sendMail(mailOptions, (error) => {
             if (error) {
                 reject(error);
                 return;
             }
 
-            console.log(`Login notification email sent: ${info.response}`);
+            logger.info(
+                { event: "email.sent", operation: "loginNotification" },
+                "Email sent",
+            );
 
             resolve();
         });

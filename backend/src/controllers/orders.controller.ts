@@ -83,3 +83,23 @@ export const confirm = async (req: IGetUserRequest, res: Response) => {
 
     res.status(200).json(response);
 };
+
+export const cancel = async (req: IGetUserRequest, res: Response) => {
+    if (!req.user || !req.user.id) {
+        res.status(401).json({
+            status: "error",
+            message: "Authentication required",
+        });
+
+        return;
+    }
+
+    const validateData = orderConfirmSchema.parse(req.body);
+
+    const response = await ordersService.cancelCheckout(
+        req.user.id,
+        validateData.checkoutSession,
+    );
+
+    res.status(200).json(response);
+};

@@ -26,6 +26,13 @@ import reviewsRoutes from "./routes/reviews.route.js";
 import usersRoutes from "./routes/users.route.js";
 import wishlistsRoutes from "./routes/wishlists.route.js";
 import path from "node:path";
+import { pinoHttp } from "pino-http";
+import { logger, httpLoggingOptions } from "./utils/logger.js";
+import { bffClientIp } from "./middlewares/clientIp.middleware.js";
+import {
+    rateLimitAudit,
+    securityAudit,
+} from "./middlewares/securityAudit.middleware.js";
 
 dotenv.config({ quiet: true });
 
@@ -69,6 +76,9 @@ const hosts = process.env.HOSTS?.split(",");
 const corsUrls = process.env.CORS_URLS?.split(",");
 
 app.disable("x-powered-by");
+app.use(pinoHttp(httpLoggingOptions));
+app.use(bffClientIp);
+app.use(rateLimitAudit);
 app.use(hostValidation({ hosts: hosts }));
 app.use("/api/admin", createAdminRouter());
 app.use(
@@ -79,6 +89,7 @@ app.use(
 );
 app.use(express.json({ limit: "10kb" }));
 app.use(express.urlencoded({ extended: true, limit: "10kb" }));
+app.use(securityAudit());
 app.use(hpp());
 app.use(helmet());
 app.use(helmet.hidePoweredBy());
@@ -118,7 +129,7 @@ app.use(
 app.use(errorMiddleware);
 
 const server = app.listen(port, () => {
-    console.log(`API listening on port ${port}`);
+    logger.info({ event: "app.started", port }, "Server listening");
 });
 
 const stopCleanup = startAdminSessionCleanup();

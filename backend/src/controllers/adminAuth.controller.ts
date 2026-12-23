@@ -12,18 +12,42 @@ import { expressAtMs } from "../utils/auth/adminSessionPolicy.js";
 import { allPermissions } from "../utils/permissions.js";
 import { z } from "zod";
 import { uuidSchema } from "../validators/validators.js";
+import { ApiError } from "../utils/apiError.js";
 
 export const adminLogin = async (req: Request, res: Response) => {
     const validateData = loginSchema.parse(req.body);
 
-    const response = await adminAuthService.adminLogin(
-        validateData.email,
-        validateData.password,
-        req.ip,
-        req.get("user-agent")?.slice(0, 512) ?? "unknown",
-    );
+    const response = await adminAuthService
+        .adminLogin(
+            validateData.email,
+            validateData.password,
+            req.ip,
+            req.get("user-agent")?.slice(0, 512) ?? "unknown",
+        )
+        .catch((error: unknown) => {
+            if (
+                error instanceof ApiError &&
+                (error.statusCode === 401 || error.statusCode === 403)
+            ) {
+                req.log.warn(
+                    {
+                        audit: true,
+                        event: "auth.login_failed",
+                        operation: "adminLogin",
+                    },
+                    "Authentication rejected",
+                );
+            }
+
+            throw error;
+        });
 
     if (response.mfaRequired) {
+        req.log.info(
+            { event: "auth.challenge_created", method: "totp", via: "admin" },
+            "Login challenge created",
+        );
+
         res.cookie("admin_mfa", response.mfaLoginToken, {
             httpOnly: true,
             secure: process.env.NODE_ENV !== "development",
@@ -34,6 +58,15 @@ export const adminLogin = async (req: Request, res: Response) => {
     }
 
     if (!response.mfaRequired) {
+        req.log.info(
+            {
+                event: "auth.login_success",
+                audit: true,
+                method: "admin_password",
+            },
+            "Operation completed",
+        );
+
         res.cookie("admin_session", response.rawToken, {
             httpOnly: true,
             secure: process.env.NODE_ENV !== "development",
@@ -60,11 +93,34 @@ export const verifyMfa = async (req: Request, res: Response) => {
         path: "/api/admin",
     });
 
-    const response = await adminAuthService.verifyMfa(
-        token,
-        validateData.code,
-        req.ip,
-        req.get("user-agent")?.slice(0, 512) ?? "unknown",
+    const response = await adminAuthService
+        .verifyMfa(
+            token,
+            validateData.code,
+            req.ip,
+            req.get("user-agent")?.slice(0, 512) ?? "unknown",
+        )
+        .catch((error: unknown) => {
+            if (
+                error instanceof ApiError &&
+                (error.statusCode === 401 || error.statusCode === 403)
+            ) {
+                req.log.warn(
+                    {
+                        audit: true,
+                        event: "auth.mfa_failed",
+                        operation: "adminVerifyMfa",
+                    },
+                    "Authentication rejected",
+                );
+            }
+
+            throw error;
+        });
+
+    req.log.info(
+        { event: "auth.login_success", audit: true, method: "admin_totp" },
+        "Operation completed",
     );
 
     res.cookie("admin_session", response.rawToken, {
