@@ -145,11 +145,13 @@ export default function ReviewComment({
                 toast.error(
                     `${file.name}: only JPEG, PNG, or WebP images are supported.`,
                 );
+
                 return;
             }
 
             if (file.size === 0 || file.size > MAX_IMAGE_SIZE_BYTES) {
                 toast.error(`${file.name}: image must be 4 MB or smaller.`);
+
                 return;
             }
 
@@ -157,6 +159,7 @@ export default function ReviewComment({
                 toast.error(
                     `${file.name}: filename must not exceed 50 characters.`,
                 );
+
                 return;
             }
 
