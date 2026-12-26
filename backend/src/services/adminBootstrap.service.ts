@@ -6,6 +6,7 @@ import { ApiError } from "../utils/apiError.js";
 import { hashPassword } from "../utils/auth/adminPassword.js";
 import * as auditService from "./audit.service.js";
 import { bootstrapAdminSchema } from "../validators/adminBootstrap.js";
+import { encryptEmailColumns, normalizeEmail } from "./emailCrypto.service.js";
 
 export const bootstrapAdmin = async (input: unknown) => {
     const data = bootstrapAdminSchema.parse(input);
@@ -28,8 +29,9 @@ export const bootstrapAdmin = async (input: unknown) => {
             });
         }
 
+        const normalizedEmail = normalizeEmail(data.email);
         const admin = await createAdmin(tx, {
-            email: data.email,
+            ...encryptEmailColumns(normalizedEmail, "admins"),
             fullName: data.fullName,
             passwordHash,
             role: "super_admin",
@@ -43,7 +45,7 @@ export const bootstrapAdmin = async (input: unknown) => {
             metadata: { bootstrap: true },
         });
 
-        return { id: admin.id, email: admin.email };
+        return { id: admin.id, email: normalizedEmail };
     });
 };
 

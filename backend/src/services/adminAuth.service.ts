@@ -18,6 +18,7 @@ import * as adminMfaLoginSessionService from "./adminMfaLoginSession.service.js"
 import * as auditService from "./audit.service.js";
 import * as loginAttemptsService from "./loginAttempts.service.js";
 import * as sessionService from "./session.service.js";
+import { createEmailLookupHash } from "./emailCrypto.service.js";
 
 const otp = new OTP({ strategy: "totp" });
 
@@ -170,7 +171,7 @@ export const verifyMfa = async (
         throw new ApiError({ statusCode: 401, message: "Invalid credentials" });
     }
 
-    if (await loginAttemptsService.isLockedOut(admin.email)) {
+    if (await loginAttemptsService.isLockedOutByHash(admin.emailLookupHash)) {
         throw new ApiError({
             statusCode: 429,
             message: "Too many attempts. Try later",
@@ -250,18 +251,28 @@ export const verifyMfa = async (
             });
         });
 
-        await loginAttemptsService.record(admin.email, ip, true);
+        await loginAttemptsService.recordByHash(
+            admin.emailLookupHash,
+            ip,
+            true,
+        );
 
         return { mfaRequired: false, rawToken };
     } catch (error) {
-        await loginAttemptsService.record(admin.email, ip, false);
+        await loginAttemptsService.recordByHash(
+            admin.emailLookupHash,
+            ip,
+            false,
+        );
         await auditService.insertAudit(db, {
             adminId: admin.id,
             action: "LOGIN_FAILED",
             ip: ip ?? "unknown",
             userAgent,
         });
-        await loginAttemptsService.applyProgressiveDelay(admin.email);
+        await loginAttemptsService.applyProgressiveDelayByHash(
+            admin.emailLookupHash,
+        );
 
         throw error;
     }
@@ -279,11 +290,14 @@ export const reauthenticate = async (
 ) => {
     const admin = await findAdmin({ id: adminId });
 
-    if (!admin || (await loginAttemptsService.isLockedOut(admin.email))) {
+    if (
+        !admin ||
+        (await loginAttemptsService.isLockedOutByHash(admin.emailLookupHash))
+    ) {
         throw new ApiError({ statusCode: 401, message: "Invalid credentials" });
     }
 
-    await loginAttemptsService.reserveAccount(admin.email);
+    await loginAttemptsService.reserveAccountByHash(admin.emailLookupHash);
 
     try {
         if (!(await verifyPassword(admin.passwordHash, password))) {
@@ -361,13 +375,19 @@ export const reauthenticate = async (
 
         return admin.authVersion;
     } catch (error) {
-        await loginAttemptsService.record(admin.email, context.ip, false);
+        await loginAttemptsService.recordByHash(
+            admin.emailLookupHash,
+            context.ip,
+            false,
+        );
         await auditService.insertAudit(db, {
             adminId,
             action: "STEP_UP_AUTH_FAILED",
             ...context,
         });
-        await loginAttemptsService.applyProgressiveDelay(admin.email);
+        await loginAttemptsService.applyProgressiveDelayByHash(
+            admin.emailLookupHash,
+        );
 
         throw error;
     }
@@ -542,8 +562,9 @@ export const findAdminByEmail = async ({
     client?: DatabaseClient;
     email: string;
 }) => {
+    const emailLookupHash = createEmailLookupHash(email);
     const adminData = await client.query.admins.findFirst({
-        where: eq(admins.email, email),
+        where: eq(admins.emailLookupHash, emailLookupHash),
     });
 
     return adminData;

@@ -22,6 +22,16 @@ import { emailTemplate } from "../utils/email/emailTemplate.js";
 import { sendEmailChangeMails } from "../utils/email/sendEmailChangeMails.js";
 import { eraseUser, expireCheckoutSessions } from "./accountErasure.service.js";
 import { legalVersions } from "../config/legal.js";
+import {
+    clearedPendingEmailColumns,
+    createEmailLookupHash,
+    decryptEmail,
+    decryptOptionalEmail,
+    encryptEmailColumns,
+    encryptPendingEmailColumns,
+    normalizeEmail,
+    timingSafeEqualHash,
+} from "./emailCrypto.service.js";
 
 export const me = async (userId: string) => {
     const user = await db.query.users.findFirst({
@@ -29,7 +39,10 @@ export const me = async (userId: string) => {
         columns: {
             id: true,
             username: true,
-            email: true,
+            emailCiphertext: true,
+            emailNonce: true,
+            emailAuthTag: true,
+            emailKeyVersion: true,
             avatarUrl: true,
             mfaEnabled: true,
             authProvider: true,
@@ -49,13 +62,33 @@ export const me = async (userId: string) => {
 
     const { terms, privacy } = legalVersions();
 
-    const { password, termsVersion, privacyVersion, ...profile } = user;
+    const {
+        password,
+        termsVersion,
+        privacyVersion,
+        emailCiphertext,
+        emailNonce,
+        emailAuthTag,
+        emailKeyVersion,
+        ...profile
+    } = user;
+
+    const email = decryptEmail(
+        {
+            ciphertext: emailCiphertext,
+            nonce: emailNonce,
+            authTag: emailAuthTag,
+            keyVersion: emailKeyVersion,
+        },
+        { table: "users", column: "email" },
+    );
 
     return {
         status: "success",
         message: "User found",
         user: {
             ...profile,
+            email,
             hasPassword: password !== null,
             requiresTermsAcceptance:
                 termsVersion !== terms || privacyVersion !== privacy,
@@ -80,19 +113,36 @@ export const updateUser = async (
 ) => {
     const current = await db.query.users.findFirst({
         where: eq(users.id, userId),
-        columns: { id: true, username: true, email: true, password: true },
+        columns: {
+            id: true,
+            username: true,
+            emailCiphertext: true,
+            emailNonce: true,
+            emailAuthTag: true,
+            emailKeyVersion: true,
+            emailLookupHash: true,
+            password: true,
+        },
     });
 
     if (!current) {
         throw new ApiError({ statusCode: 404, message: "User not found" });
     }
 
+    const normalizedNewEmail = data.email
+        ? normalizeEmail(data.email)
+        : undefined;
+    const newEmailHash = normalizedNewEmail
+        ? createEmailLookupHash(normalizedNewEmail)
+        : undefined;
     const newEmail =
-        data.email && data.email.toLowerCase() !== current.email.toLowerCase()
-            ? data.email
+        normalizedNewEmail &&
+        newEmailHash &&
+        !timingSafeEqualHash(newEmailHash, current.emailLookupHash)
+            ? normalizedNewEmail
             : undefined;
 
-    if (newEmail) {
+    if (newEmail && newEmailHash) {
         if (current.password && !data.currentPassword) {
             throw new ApiError({
                 statusCode: 400,
@@ -112,7 +162,10 @@ export const updateUser = async (
         }
 
         const emailInUse = await db.query.users.findFirst({
-            where: and(ne(users.id, userId), eq(users.email, newEmail)),
+            where: and(
+                ne(users.id, userId),
+                eq(users.emailLookupHash, newEmailHash),
+            ),
             columns: { id: true },
         });
 
@@ -132,7 +185,7 @@ export const updateUser = async (
             ...(data.username !== undefined ? { username: data.username } : {}),
             ...(newEmail && token
                 ? {
-                      pendingEmail: newEmail,
+                      ...encryptPendingEmailColumns(newEmail),
                       emailChangeToken: hashToken(token),
                       emailChangeExpiresAt: new Date(
                           Date.now() + 24 * 60 * 60 * 1000,
@@ -145,7 +198,10 @@ export const updateUser = async (
         .returning({
             id: users.id,
             username: users.username,
-            email: users.email,
+            emailCiphertext: users.emailCiphertext,
+            emailNonce: users.emailNonce,
+            emailAuthTag: users.emailAuthTag,
+            emailKeyVersion: users.emailKeyVersion,
             avatarUrl: users.avatarUrl,
             createdAt: users.createdAt,
             updatedAt: users.updatedAt,
@@ -155,9 +211,27 @@ export const updateUser = async (
         throw new ApiError({ statusCode: 404, message: "User not found" });
     }
 
+    const {
+        emailCiphertext,
+        emailNonce,
+        emailAuthTag,
+        emailKeyVersion,
+        ...publicUser
+    } = user;
+
+    const currentEmail = decryptEmail(
+        {
+            ciphertext: emailCiphertext,
+            nonce: emailNonce,
+            authTag: emailAuthTag,
+            keyVersion: emailKeyVersion,
+        },
+        { table: "users", column: "email" },
+    );
+
     if (newEmail && token) {
         await sendEmailChangeMails(
-            { username: user.username, email: current.email },
+            { username: publicUser.username, email: currentEmail },
             newEmail,
             token,
         );
@@ -168,14 +242,21 @@ export const updateUser = async (
         message: newEmail
             ? "Profile updated. To finish changing your email, open the link we sent to the new address"
             : "The profile has been successfully updated",
-        user: [user],
+        user: [{ ...publicUser, email: currentEmail }],
     };
 };
 
 export const confirmEmailChange = async (token: string) => {
     return await db.transaction(async (tx) => {
         const [user] = await tx
-            .select({ id: users.id, pendingEmail: users.pendingEmail })
+            .select({
+                id: users.id,
+                pendingEmailCiphertext: users.pendingEmailCiphertext,
+                pendingEmailNonce: users.pendingEmailNonce,
+                pendingEmailAuthTag: users.pendingEmailAuthTag,
+                pendingEmailKeyVersion: users.pendingEmailKeyVersion,
+                pendingEmailLookupHash: users.pendingEmailLookupHash,
+            })
             .from(users)
             .where(
                 and(
@@ -185,17 +266,36 @@ export const confirmEmailChange = async (token: string) => {
             )
             .for("update");
 
-        if (!user || !user.pendingEmail) {
+        if (!user) {
             throw new ApiError({
                 statusCode: 400,
                 message: "Invalid or expired verification token",
             });
         }
 
+        const pendingEmail = decryptOptionalEmail(
+            {
+                ciphertext: user.pendingEmailCiphertext,
+                nonce: user.pendingEmailNonce,
+                authTag: user.pendingEmailAuthTag,
+                keyVersion: user.pendingEmailKeyVersion,
+            },
+            { table: "users", column: "pending_email" },
+        );
+
+        if (!pendingEmail) {
+            throw new ApiError({
+                statusCode: 400,
+                message: "Invalid or expired verification token",
+            });
+        }
+
+        const nextEmailColumns = encryptEmailColumns(pendingEmail, "users");
+
         const emailInUse = await tx.query.users.findFirst({
             where: and(
                 ne(users.id, user.id),
-                eq(users.email, user.pendingEmail),
+                eq(users.emailLookupHash, nextEmailColumns.emailLookupHash),
             ),
             columns: { id: true },
         });
@@ -210,8 +310,8 @@ export const confirmEmailChange = async (token: string) => {
         await tx
             .update(users)
             .set({
-                email: user.pendingEmail,
-                pendingEmail: null,
+                ...nextEmailColumns,
+                ...clearedPendingEmailColumns(),
                 emailChangeToken: null,
                 emailChangeExpiresAt: null,
                 updatedAt: sql`NOW()`,
@@ -271,7 +371,7 @@ export const changePassword = async (
             .set({
                 password: await bcrypt.hash(data.newPassword, 10),
                 authProvider: "local",
-                pendingEmail: null,
+                ...clearedPendingEmailColumns(),
                 emailChangeToken: null,
                 emailChangeExpiresAt: null,
                 updatedAt: sql`NOW()`,
@@ -292,7 +392,15 @@ export const changePassword = async (
 export const requestAccountDeletionCode = async (userId: string) => {
     const user = await db.query.users.findFirst({
         where: eq(users.id, userId),
-        columns: { id: true, username: true, email: true, password: true },
+        columns: {
+            id: true,
+            username: true,
+            emailCiphertext: true,
+            emailNonce: true,
+            emailAuthTag: true,
+            emailKeyVersion: true,
+            password: true,
+        },
     });
 
     if (!user) {
@@ -318,7 +426,17 @@ export const requestAccountDeletionCode = async (userId: string) => {
         })
         .where(eq(users.id, userId));
 
-    await sendAccountDeletionCode(user, code);
+    const email = decryptEmail(
+        {
+            ciphertext: user.emailCiphertext,
+            nonce: user.emailNonce,
+            authTag: user.emailAuthTag,
+            keyVersion: user.emailKeyVersion,
+        },
+        { table: "users", column: "email" },
+    );
+
+    await sendAccountDeletionCode({ username: user.username, email }, code);
 
     return {
         status: "success",
@@ -423,8 +541,15 @@ export const exportData = async (userId: string) => {
         columns: {
             id: true,
             username: true,
-            email: true,
-            pendingEmail: true,
+            emailCiphertext: true,
+            emailNonce: true,
+            emailAuthTag: true,
+            emailKeyVersion: true,
+            emailLookupHash: true,
+            pendingEmailCiphertext: true,
+            pendingEmailNonce: true,
+            pendingEmailAuthTag: true,
+            pendingEmailKeyVersion: true,
             avatarUrl: true,
             authProvider: true,
             googleId: true,
@@ -445,6 +570,38 @@ export const exportData = async (userId: string) => {
     if (!user) {
         throw new ApiError({ statusCode: 404, message: "User not found" });
     }
+
+    const {
+        emailCiphertext,
+        emailNonce,
+        emailAuthTag,
+        emailKeyVersion,
+        emailLookupHash,
+        pendingEmailCiphertext,
+        pendingEmailNonce,
+        pendingEmailAuthTag,
+        pendingEmailKeyVersion,
+        ...exportAccountBase
+    } = user;
+
+    const decryptedEmail = decryptEmail(
+        {
+            ciphertext: emailCiphertext,
+            nonce: emailNonce,
+            authTag: emailAuthTag,
+            keyVersion: emailKeyVersion,
+        },
+        { table: "users", column: "email" },
+    );
+    const decryptedPendingEmail = decryptOptionalEmail(
+        {
+            ciphertext: pendingEmailCiphertext,
+            nonce: pendingEmailNonce,
+            authTag: pendingEmailAuthTag,
+            keyVersion: pendingEmailKeyVersion,
+        },
+        { table: "users", column: "pending_email" },
+    );
 
     const [
         sessions,
@@ -475,7 +632,7 @@ export const exportData = async (userId: string) => {
                 createdAt: loginAttempts.createdAt,
             })
             .from(loginAttempts)
-            .where(eq(loginAttempts.email, user.email))
+            .where(eq(loginAttempts.emailLookupHash, emailLookupHash))
             .orderBy(desc(loginAttempts.createdAt)),
         db
             .select({
@@ -539,7 +696,11 @@ export const exportData = async (userId: string) => {
     return {
         exportedAt: new Date().toISOString(),
         note: "Demo store: orders were never fulfilled and payments ran in Stripe test mode. Card and address details entered on the Stripe page are kept only by Stripe.",
-        account: user,
+        account: {
+            ...exportAccountBase,
+            email: decryptedEmail,
+            pendingEmail: decryptedPendingEmail,
+        },
         sessions,
         loginAttempts: attempts,
         cart: cartRows,

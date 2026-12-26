@@ -13,6 +13,7 @@ import { allPermissions } from "../utils/permissions.js";
 import { z } from "zod";
 import { uuidSchema } from "../validators/validators.js";
 import { ApiError } from "../utils/apiError.js";
+import { decryptEmail } from "../services/emailCrypto.service.js";
 
 export const adminLogin = async (req: Request, res: Response) => {
     const validateData = loginSchema.parse(req.body);
@@ -194,10 +195,20 @@ export const me = async (req: IAdminRequest, res: Response) => {
         return;
     }
 
+    const email = decryptEmail(
+        {
+            ciphertext: req.admin.emailCiphertext,
+            nonce: req.admin.emailNonce,
+            authTag: req.admin.emailAuthTag,
+            keyVersion: req.admin.emailKeyVersion,
+        },
+        { table: "admins", column: "email" },
+    );
+
     const data = {
         status: "success",
         id: req.admin.id,
-        email: req.admin.email,
+        email,
         fullName: req.admin.fullName,
         role: req.admin.role,
         mfaEnabled: req.admin.mfaEnabled,
@@ -275,9 +286,19 @@ export const setupMfa = async (req: IAdminRequest, res: Response) => {
         return;
     }
 
+    const email = decryptEmail(
+        {
+            ciphertext: req.admin.emailCiphertext,
+            nonce: req.admin.emailNonce,
+            authTag: req.admin.emailAuthTag,
+            keyVersion: req.admin.emailKeyVersion,
+        },
+        { table: "admins", column: "email" },
+    );
+
     const response = await adminAuthService.setupMfa(
         req.admin.id,
-        req.admin.email,
+        email,
         req.adminSession.id,
         req.adminStepUpVersion,
     );

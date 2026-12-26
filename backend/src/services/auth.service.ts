@@ -27,6 +27,13 @@ import { generateCsrfToken } from "../utils/csrf.js";
 import { transporter } from "../utils/email/email.js";
 import { emailTemplate } from "../utils/email/emailTemplate.js";
 import { confirmEmailChange } from "./users.service.js";
+import {
+    clearedPendingEmailColumns,
+    createEmailLookupHash,
+    decryptEmail,
+    encryptEmailColumns,
+    normalizeEmail,
+} from "./emailCrypto.service.js";
 
 dotenv.config({ quiet: true });
 
@@ -37,11 +44,14 @@ export const register = async (
     email: string,
     password: string,
 ) => {
+    const normalizedEmail = normalizeEmail(email);
+    const emailLookupHash = createEmailLookupHash(normalizedEmail);
+
     const existingEmailUser = await db.query.users.findFirst({
         columns: {
             id: true,
         },
-        where: eq(users.email, email),
+        where: eq(users.emailLookupHash, emailLookupHash),
     });
 
     if (existingEmailUser) {
@@ -65,7 +75,7 @@ export const register = async (
         .values({
             username: username,
             password: hashedPassword,
-            email: email,
+            ...encryptEmailColumns(normalizedEmail, "users"),
             confirmed: false,
             agreeToTermsAndPrivacy: true,
             termsAcceptedAt: now,
@@ -75,7 +85,7 @@ export const register = async (
             confirmationToken: confirmationToken,
             confirmationTokenExpires: confirmationTokenExpires,
         })
-        .returning({ id: users.id });
+        .returning({ id: users.id, username: users.username });
 
     if (!createdUser[0]) {
         throw new ApiError({
@@ -84,30 +94,13 @@ export const register = async (
         });
     }
 
-    const userId = createdUser[0].id;
-
-    const user = await db.query.users.findFirst({
-        columns: {
-            id: true,
-            username: true,
-            email: true,
-            createdAt: true,
-        },
-        where: eq(users.id, userId),
-    });
-
-    if (!user) {
-        throw new ApiError({
-            statusCode: 400,
-            message: "Failed to retrieve user",
-        });
-    }
+    const user = createdUser[0];
 
     const verificationUrl = `${process.env.FRONTEND_URL}/verifyEmail?token=${confirmationToken}`;
 
     const mailOptions = {
         from: process.env.EMAIL_USER,
-        to: email,
+        to: normalizedEmail,
         subject: "Welcome! Activate your account",
         html: emailTemplate({
             logo: "cid:app-logo",
@@ -188,14 +181,19 @@ export const verifyEmail = async (token: string) => {
 };
 
 export const resendVerificationEmail = async (email: string) => {
+    const emailLookupHash = createEmailLookupHash(email);
+
     const user = await db.query.users.findFirst({
         columns: {
             id: true,
             username: true,
-            email: true,
+            emailCiphertext: true,
+            emailNonce: true,
+            emailAuthTag: true,
+            emailKeyVersion: true,
             confirmed: true,
         },
-        where: eq(users.email, email),
+        where: eq(users.emailLookupHash, emailLookupHash),
     });
 
     if (!user) {
@@ -229,9 +227,19 @@ export const resendVerificationEmail = async (email: string) => {
 
     const verificationUrl = `${process.env.FRONTEND_URL}/verifyEmail?token=${confirmationToken}`;
 
+    const recipientEmail = decryptEmail(
+        {
+            ciphertext: user.emailCiphertext,
+            nonce: user.emailNonce,
+            authTag: user.emailAuthTag,
+            keyVersion: user.emailKeyVersion,
+        },
+        { table: "users", column: "email" },
+    );
+
     const mailOptions = {
         from: process.env.EMAIL_USER,
-        to: user.email,
+        to: recipientEmail,
         subject: "Confirm your email address",
         html: emailTemplate({
             logo: "cid:app-logo",
@@ -299,11 +307,16 @@ export const login = async (
     userAgent: string | undefined,
     acceptTerms = false,
 ) => {
+    const emailLookupHash = createEmailLookupHash(email);
+
     const user = await db.query.users.findFirst({
         columns: {
             id: true,
             username: true,
-            email: true,
+            emailCiphertext: true,
+            emailNonce: true,
+            emailAuthTag: true,
+            emailKeyVersion: true,
             password: true,
             authProvider: true,
             mfaEnabled: true,
@@ -312,7 +325,7 @@ export const login = async (
             termsVersion: true,
             privacyVersion: true,
         },
-        where: eq(users.email, email),
+        where: eq(users.emailLookupHash, emailLookupHash),
     });
 
     if (
@@ -389,6 +402,16 @@ export const login = async (
     const refreshToken = await createRefreshToken(user.id, ip, userAgent);
     const csrfToken = generateCsrfToken();
 
+    const userEmail = decryptEmail(
+        {
+            ciphertext: user.emailCiphertext,
+            nonce: user.emailNonce,
+            authTag: user.emailAuthTag,
+            keyVersion: user.emailKeyVersion,
+        },
+        { table: "users", column: "email" },
+    );
+
     return {
         status: "success",
         message: "User logged in successfully",
@@ -398,20 +421,22 @@ export const login = async (
         user: {
             id: user.id,
             username: user.username,
-            email: user.email,
+            email: userEmail,
         },
     };
 };
 
 export const forgotPassword = async (email: string) => {
+    const normalizedEmail = normalizeEmail(email);
+    const emailLookupHash = createEmailLookupHash(normalizedEmail);
+
     const user = await db.query.users.findFirst({
         columns: {
             id: true,
             username: true,
             password: true,
-            email: true,
         },
-        where: eq(users.email, email),
+        where: eq(users.emailLookupHash, emailLookupHash),
     });
 
     if (!user) {
@@ -425,7 +450,7 @@ export const forgotPassword = async (email: string) => {
     if (!user.password) {
         const mailOptions = {
             from: process.env.EMAIL_USER,
-            to: email,
+            to: normalizedEmail,
             subject: "Password reset request",
             html: emailTemplate({
                 logo: "cid:app-logo",
@@ -486,7 +511,7 @@ export const forgotPassword = async (email: string) => {
 
     const mailOptions = {
         from: process.env.EMAIL_USER,
-        to: email,
+        to: normalizedEmail,
         subject: "Password reset request",
         html: emailTemplate({
             logo: "cid:app-logo",
@@ -533,7 +558,10 @@ export const resetPassword = async (
         columns: {
             id: true,
             username: true,
-            email: true,
+            emailCiphertext: true,
+            emailNonce: true,
+            emailAuthTag: true,
+            emailKeyVersion: true,
             resetToken: true,
             resetTokenExpiresAt: true,
         },
@@ -628,7 +656,7 @@ export const resetPassword = async (
                 password: hashedPassword,
                 resetToken: null,
                 resetTokenExpiresAt: null,
-                pendingEmail: null,
+                ...clearedPendingEmailColumns(),
                 emailChangeToken: null,
                 emailChangeExpiresAt: null,
                 updatedAt: new Date(),
@@ -668,9 +696,19 @@ export const resetPassword = async (
         });
     }
 
+    const recipientEmail = decryptEmail(
+        {
+            ciphertext: user.emailCiphertext,
+            nonce: user.emailNonce,
+            authTag: user.emailAuthTag,
+            keyVersion: user.emailKeyVersion,
+        },
+        { table: "users", column: "email" },
+    );
+
     const mailOptions = {
         from: process.env.EMAIL_USER,
-        to: user.email,
+        to: recipientEmail,
         subject: "Password Reset Successfully",
         html: emailTemplate({
             logo: "cid:app-logo",
@@ -841,6 +879,11 @@ export const googleAuthCallback = async (
     }
 
     if (!userId) {
+        const normalizedProfileEmail = normalizeEmail(profile.email);
+        const profileEmailLookupHash = createEmailLookupHash(
+            normalizedProfileEmail,
+        );
+
         const byEmail = await db.query.users.findFirst({
             columns: {
                 id: true,
@@ -849,7 +892,7 @@ export const googleAuthCallback = async (
                 termsVersion: true,
                 privacyVersion: true,
             },
-            where: eq(users.email, profile.email),
+            where: eq(users.emailLookupHash, profileEmailLookupHash),
         });
 
         if (byEmail && byEmail.googleId) {
@@ -889,7 +932,7 @@ export const googleAuthCallback = async (
                                   confirmationTokenExpires: null,
                                   resetToken: null,
                                   resetTokenExpiresAt: null,
-                                  pendingEmail: null,
+                                  ...clearedPendingEmailColumns(),
                                   emailChangeToken: null,
                                   emailChangeExpiresAt: null,
                               }
@@ -932,7 +975,7 @@ export const googleAuthCallback = async (
         const [userRow] = await db
             .insert(users)
             .values({
-                email: profile.email,
+                ...encryptEmailColumns(profile.email, "users"),
                 googleId: profile.googleId,
                 authProvider: "google",
                 confirmed: true,
@@ -1027,7 +1070,6 @@ export const googleAuthExchange = async (
         columns: {
             id: true,
             username: true,
-            email: true,
             avatarUrl: true,
             mfaEnabled: true,
             authProvider: true,

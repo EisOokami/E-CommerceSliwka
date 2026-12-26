@@ -60,11 +60,11 @@ export async function migrate(pool, { initialize = false } = {}) {
             );
 
             if (rows.length) {
-                return;
-            }
+                if (rows[0].checksum !== checksum) {
+                    throw new Error("Migration checksum mismatch: " + name);
+                }
 
-            if (rows.length && rows[0].checksum !== checksum) {
-                throw new Error("Migration checksum mismatch: " + name);
+                return;
             }
 
             await client.query("BEGIN");

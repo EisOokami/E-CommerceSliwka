@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { adminRateLimits, loginAttempts } from "../db/schema.js";
 import { ApiError } from "../utils/apiError.js";
 import { hashToken } from "../utils/auth/adminSessionPolicy.js";
+import { createEmailLookupHash } from "./emailCrypto.service.js";
 
 export const reserveIp = async (ip: string, time: number) => {
     const resetAt = new Date(Date.now() + time);
@@ -21,13 +22,13 @@ export const reserveIp = async (ip: string, time: number) => {
     return row;
 };
 
-export const getRecentFailureCount = async (email: string) => {
+export const getRecentFailureCountByHash = async (emailLookupHash: string) => {
     const [row] = await db
         .select({ count: sql<number>`count(*)::int` })
         .from(loginAttempts)
         .where(
             and(
-                eq(loginAttempts.email, email),
+                eq(loginAttempts.emailLookupHash, emailLookupHash),
                 eq(loginAttempts.success, false),
                 gt(loginAttempts.createdAt, new Date(Date.now() - 15 * 60000)),
             ),
@@ -36,26 +37,25 @@ export const getRecentFailureCount = async (email: string) => {
     return row && row.count ? row.count : 0;
 };
 
-export const isLockedOut = async (email: string) => {
-    const [row] = await db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(loginAttempts)
-        .where(
-            and(
-                eq(loginAttempts.email, email),
-                eq(loginAttempts.success, false),
-                gt(loginAttempts.createdAt, new Date(Date.now() - 15 * 60000)),
-            ),
-        );
-
-    return row && row.count && row.count >= 8;
+export const getRecentFailureCount = async (email: string) => {
+    return await getRecentFailureCountByHash(createEmailLookupHash(email));
 };
 
-export const reserveAccount = async (email: string) => {
+export const isLockedOutByHash = async (emailLookupHash: string) => {
+    const failures = await getRecentFailureCountByHash(emailLookupHash);
+
+    return failures >= 8;
+};
+
+export const isLockedOut = async (email: string) => {
+    return await isLockedOutByHash(createEmailLookupHash(email));
+};
+
+export const reserveAccountByHash = async (emailLookupHash: string) => {
     const resetAt = new Date(Date.now() + 15 * 60000);
     const [row] = await db
         .insert(adminRateLimits)
-        .values({ key: "account:" + hashToken(email), count: 1, resetAt })
+        .values({ key: "account:" + emailLookupHash, count: 1, resetAt })
         .onConflictDoUpdate({
             target: adminRateLimits.key,
             set: {
@@ -73,19 +73,12 @@ export const reserveAccount = async (email: string) => {
     }
 };
 
-export const applyProgressiveDelay = async (email: string) => {
-    const [row] = await db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(loginAttempts)
-        .where(
-            and(
-                eq(loginAttempts.email, email),
-                eq(loginAttempts.success, false),
-                gt(loginAttempts.createdAt, new Date(Date.now() - 15 * 60000)),
-            ),
-        );
+export const reserveAccount = async (email: string) => {
+    return await reserveAccountByHash(createEmailLookupHash(email));
+};
 
-    const failures = row && row.count ? row.count : 0;
+export const applyProgressiveDelayByHash = async (emailLookupHash: string) => {
+    const failures = await getRecentFailureCountByHash(emailLookupHash);
 
     if (failures) {
         await new Promise((resolve) =>
@@ -97,10 +90,24 @@ export const applyProgressiveDelay = async (email: string) => {
     }
 };
 
+export const applyProgressiveDelay = async (email: string) => {
+    return await applyProgressiveDelayByHash(createEmailLookupHash(email));
+};
+
+export const recordByHash = async (
+    emailLookupHash: string,
+    ip: string | undefined,
+    success: boolean,
+) => {
+    return await db
+        .insert(loginAttempts)
+        .values({ emailLookupHash, ip, success });
+};
+
 export const record = async (
     email: string,
     ip: string | undefined,
     success: boolean,
 ) => {
-    return await db.insert(loginAttempts).values({ email, ip, success });
+    return await recordByHash(createEmailLookupHash(email), ip, success);
 };

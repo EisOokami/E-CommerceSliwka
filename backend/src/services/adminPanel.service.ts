@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, ilike, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/index.js";
 import {
     adminPermissions,
@@ -31,6 +31,11 @@ import * as adminMfaLoginSessionService from "./adminMfaLoginSession.service.js"
 import * as adminProductsService from "./adminProducts.service.js";
 import * as auditService from "./audit.service.js";
 import * as sessionService from "./session.service.js";
+import {
+    createEmailLookupHash,
+    decryptEmail,
+    encryptEmailColumns,
+} from "./emailCrypto.service.js";
 
 export const detail = async (resource: Resource, id: string) => {
     if (resource === "products") {
@@ -69,11 +74,14 @@ export const detail = async (resource: Resource, id: string) => {
     }
 
     if (resource === "orders") {
-        const [customerForOrder] = await db
+        const [customerRow] = await db
             .select({
                 id: users.id,
                 username: users.username,
-                email: users.email,
+                emailCiphertext: users.emailCiphertext,
+                emailNonce: users.emailNonce,
+                emailAuthTag: users.emailAuthTag,
+                emailKeyVersion: users.emailKeyVersion,
                 blocked: users.blocked,
                 confirmed: users.confirmed,
                 createdAt: users.createdAt,
@@ -82,6 +90,31 @@ export const detail = async (resource: Resource, id: string) => {
             .from(users)
             .innerJoin(orders, eq(orders.userId, users.id))
             .where(eq(orders.id, id));
+
+        const customerForOrder = customerRow
+            ? (() => {
+                  const {
+                      emailCiphertext,
+                      emailNonce,
+                      emailAuthTag,
+                      emailKeyVersion,
+                      ...rest
+                  } = customerRow;
+
+                  return {
+                      ...rest,
+                      email: decryptEmail(
+                          {
+                              ciphertext: emailCiphertext,
+                              nonce: emailNonce,
+                              authTag: emailAuthTag,
+                              keyVersion: emailKeyVersion,
+                          },
+                          { table: "users", column: "email" },
+                      ),
+                  };
+              })()
+            : undefined;
 
         return { ...row, customer: customerForOrder };
     }
@@ -95,7 +128,7 @@ export const authorize = async (
     permission: string,
     sensitive: boolean,
 ) => {
-    if (!req.admin) {
+    if (!req.admin || !req.adminSession) {
         throw new ApiError({ statusCode: 401, message: "Unauthorized" });
     }
 
@@ -110,7 +143,7 @@ export const authorize = async (
         !(await sessionService.lockActiveSession(
             tx,
             lockedAdmin.id,
-            req.adminSession!.id,
+            req.adminSession.id,
         ))
     ) {
         throw new ApiError({ statusCode: 401, message: "Unauthorized" });
@@ -228,12 +261,12 @@ export const mutate = async (
                     await tx.delete(admins).where(eq(admins.id, id));
                 }
 
-                if (operation === "create" && id && passwordHash) {
+                if (operation === "create" && !id && passwordHash) {
                     const input = adminCreateSchema.parse(validateData);
 
                     const createdAdminId = (
                         await adminBootstrapService.createAdmin(tx, {
-                            email: input.email,
+                            ...encryptEmailColumns(input.email, "admins"),
                             fullName: input.fullName,
                             role: input.role,
                             passwordHash: passwordHash,
@@ -586,14 +619,40 @@ export const list = async (
             : resource === "orders"
               ? orders.orderId
               : resource === "users"
-                ? users.email
-                : admins.email;
+                ? users.username
+                : admins.fullName;
+
+    const searchFilter = (() => {
+        if (!input.search) {
+            return undefined;
+        }
+
+        const pattern = `%${input.search.replace(/[\\%_]/g, "\\$&")}%`;
+
+        if (resource === "users") {
+            const lookupHash = createEmailLookupHash(input.search);
+
+            return or(
+                ilike(users.username, pattern),
+                eq(users.emailLookupHash, lookupHash),
+            );
+        }
+
+        if (resource === "admins") {
+            const lookupHash = createEmailLookupHash(input.search);
+
+            return or(
+                ilike(admins.fullName, pattern),
+                eq(admins.emailLookupHash, lookupHash),
+            );
+        }
+
+        return ilike(name, pattern);
+    })();
 
     const filters: (SQL | undefined)[] = [
         id ? eq(table.id, id) : undefined,
-        input.search
-            ? ilike(name, `%${input.search.replace(/[\\%_]/g, "\\$&")}%`)
-            : undefined,
+        searchFilter,
     ];
 
     if (input.status) {
@@ -650,28 +709,64 @@ export const list = async (
             });
 
             break;
-        case "orders":
-            rows = await db.query.orders.findMany({
+        case "orders": {
+            const rawOrders = await db.query.orders.findMany({
                 ...options,
-                extras: {
-                    customerEmail: sql<string | null>`(
-                        ${db
-                            .select({ email: users.email })
-                            .from(users)
-                            .where(eq(users.id, orders.userId))
-                            .limit(1)}
-                    )`.as("customer_email"),
+                with: {
+                    user: {
+                        columns: {
+                            id: true,
+                            emailCiphertext: true,
+                            emailNonce: true,
+                            emailAuthTag: true,
+                            emailKeyVersion: true,
+                        },
+                    },
                 },
             });
 
+            const emailCache = new Map<string, string>();
+
+            rows = rawOrders.map(({ user, ...order }) => {
+                let customerEmail: string | null = null;
+
+                if (user) {
+                    const cached = emailCache.get(user.id);
+
+                    if (cached !== undefined) {
+                        customerEmail = cached;
+                    }
+
+                    if (cached === undefined) {
+                        customerEmail = decryptEmail(
+                            {
+                                ciphertext: user.emailCiphertext,
+                                nonce: user.emailNonce,
+                                authTag: user.emailAuthTag,
+                                keyVersion: user.emailKeyVersion,
+                            },
+                            { table: "users", column: "email" },
+                        );
+
+                        emailCache.set(user.id, customerEmail);
+                    }
+                }
+
+                return { ...order, customerEmail };
+            });
+
             break;
-        case "users":
-            rows = await db.query.users.findMany({
+        }
+        case "users": {
+            const rawUsers = await db.query.users.findMany({
                 ...options,
                 columns: {
                     id: true,
                     username: true,
-                    email: true,
+                    emailCiphertext: true,
+                    emailNonce: true,
+                    emailAuthTag: true,
+                    emailKeyVersion: true,
                     blocked: true,
                     confirmed: true,
                     createdAt: true,
@@ -691,13 +786,38 @@ export const list = async (
                 },
             });
 
+            rows = rawUsers.map(
+                ({
+                    emailCiphertext,
+                    emailNonce,
+                    emailAuthTag,
+                    emailKeyVersion,
+                    ...user
+                }) => ({
+                    ...user,
+                    email: decryptEmail(
+                        {
+                            ciphertext: emailCiphertext,
+                            nonce: emailNonce,
+                            authTag: emailAuthTag,
+                            keyVersion: emailKeyVersion,
+                        },
+                        { table: "users", column: "email" },
+                    ),
+                }),
+            );
+
             break;
-        case "admins":
-            rows = await db.query.admins.findMany({
+        }
+        case "admins": {
+            const rawAdmins = await db.query.admins.findMany({
                 ...options,
                 columns: {
                     id: true,
-                    email: true,
+                    emailCiphertext: true,
+                    emailNonce: true,
+                    emailAuthTag: true,
+                    emailKeyVersion: true,
                     fullName: true,
                     role: true,
                     isActive: true,
@@ -707,7 +827,29 @@ export const list = async (
                 },
             });
 
+            rows = rawAdmins.map(
+                ({
+                    emailCiphertext,
+                    emailNonce,
+                    emailAuthTag,
+                    emailKeyVersion,
+                    ...admin
+                }) => ({
+                    ...admin,
+                    email: decryptEmail(
+                        {
+                            ciphertext: emailCiphertext,
+                            nonce: emailNonce,
+                            authTag: emailAuthTag,
+                            keyVersion: emailKeyVersion,
+                        },
+                        { table: "admins", column: "email" },
+                    ),
+                }),
+            );
+
             break;
+        }
     }
 
     const total = await db.$count(table, where);

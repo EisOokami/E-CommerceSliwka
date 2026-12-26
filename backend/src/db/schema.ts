@@ -2,7 +2,9 @@ import {
     pgTable,
     pgEnum,
     integer,
+    smallint,
     varchar,
+    char,
     text,
     boolean,
     date,
@@ -147,7 +149,11 @@ export const users = pgTable(
     {
         ...baseColumns,
         username: varchar("username", { length: 255 }).notNull().unique(),
-        email: varchar("email", { length: 255 }).notNull().unique(),
+        emailCiphertext: text("email_ciphertext").notNull(),
+        emailNonce: varchar("email_nonce", { length: 32 }).notNull(),
+        emailAuthTag: varchar("email_auth_tag", { length: 32 }).notNull(),
+        emailKeyVersion: smallint("email_key_version").notNull(),
+        emailLookupHash: char("email_lookup_hash", { length: 64 }).notNull(),
         password: varchar("password", { length: 255 }),
         resetPasswordToken: varchar("reset_password_token", { length: 255 }),
         confirmationToken: varchar("confirmation_token", { length: 255 }),
@@ -176,7 +182,13 @@ export const users = pgTable(
         mfaSecret: varchar("mfa_secret", { length: 255 }),
         mfaEnabledAt: timestamp("mfa_enabled_at", { withTimezone: true }),
         avatarUrl: varchar("avatar_url", { length: 255 }),
-        pendingEmail: varchar("pending_email", { length: 255 }),
+        pendingEmailCiphertext: text("pending_email_ciphertext"),
+        pendingEmailNonce: varchar("pending_email_nonce", { length: 32 }),
+        pendingEmailAuthTag: varchar("pending_email_auth_tag", { length: 32 }),
+        pendingEmailKeyVersion: smallint("pending_email_key_version"),
+        pendingEmailLookupHash: char("pending_email_lookup_hash", {
+            length: 64,
+        }),
         emailChangeToken: varchar("email_change_token", { length: 64 }),
         emailChangeExpiresAt: timestamp("email_change_expires_at", {
             withTimezone: true,
@@ -191,6 +203,10 @@ export const users = pgTable(
     },
     (table) => [
         index("users_avatar_id_index").on(table.avatarId),
+        uniqueIndex("users_email_lookup_hash_unique_index").on(
+            table.emailLookupHash,
+        ),
+        index("users_email_key_version_index").on(table.emailKeyVersion),
         uniqueIndex("users_email_change_token_index").on(
             table.emailChangeToken,
         ),
@@ -568,7 +584,11 @@ export const admins = pgTable(
     "admins",
     {
         id: uuid("id").primaryKey().defaultRandom(),
-        email: varchar("email", { length: 255 }).notNull(),
+        emailCiphertext: text("email_ciphertext").notNull(),
+        emailNonce: varchar("email_nonce", { length: 32 }).notNull(),
+        emailAuthTag: varchar("email_auth_tag", { length: 32 }).notNull(),
+        emailKeyVersion: smallint("email_key_version").notNull(),
+        emailLookupHash: char("email_lookup_hash", { length: 64 }).notNull(),
         passwordHash: text("password_hash").notNull(),
         authVersion: integer("auth_version").notNull().default(0),
         fullName: varchar("full_name", { length: 255 }).notNull(),
@@ -591,10 +611,10 @@ export const admins = pgTable(
         lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     },
     (table) => [
-        uniqueIndex("admins_email_unique_index").on(table.email),
-        uniqueIndex("admins_email_lower_unique_index").on(
-            sql`lower(${table.email})`,
+        uniqueIndex("admins_email_lookup_hash_unique_index").on(
+            table.emailLookupHash,
         ),
+        index("admins_email_key_version_index").on(table.emailKeyVersion),
         index("admins_role_index").on(table.role),
     ],
 );
@@ -680,7 +700,7 @@ export const loginAttempts = pgTable(
     "login_attempts",
     {
         id: uuid("id").primaryKey().defaultRandom(),
-        email: varchar("email", { length: 255 }).notNull(),
+        emailLookupHash: char("email_lookup_hash", { length: 64 }).notNull(),
         ip: varchar("ip", { length: 64 }),
         success: boolean("success").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true })
@@ -688,7 +708,9 @@ export const loginAttempts = pgTable(
             .defaultNow(),
     },
     (table) => [
-        index("login_attempts_email_index").on(table.email),
+        index("login_attempts_email_lookup_hash_index").on(
+            table.emailLookupHash,
+        ),
         index("login_attempts_created_at_index").on(table.createdAt),
     ],
 );

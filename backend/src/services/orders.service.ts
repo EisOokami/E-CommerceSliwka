@@ -18,6 +18,7 @@ import { buildQuery } from "../utils/query/queryBuilder.js";
 import { type orderInsertSchema } from "../validators/orders.js";
 import { paymentGateway } from "./paymentGateway.service.js";
 import type { PaymentGateway } from "../types/types.js";
+import { decryptEmail } from "./emailCrypto.service.js";
 
 export const pendingCheckouts = async () => {
     const ordersData = await db
@@ -284,10 +285,17 @@ export const createOrder = async (
                     with: { image: true },
                 });
 
+                if (!snapshot) {
+                    throw new ApiError({
+                        statusCode: 404,
+                        message: "Product not found",
+                    });
+                }
+
                 lines.push({
                     name: `${product.name} x ${cart.quantity}`,
                     amount: price * cart.quantity,
-                    ...(snapshot?.image?.fileUrl
+                    ...(snapshot.image?.fileUrl
                         ? { imageUrl: snapshot.image.fileUrl }
                         : {}),
                 });
@@ -296,7 +304,7 @@ export const createOrder = async (
                     id: cart.id,
                     quantity: cart.quantity,
                     user: { id: userId },
-                    product: snapshot!,
+                    product: snapshot,
                 });
             }
 
@@ -386,9 +394,19 @@ export const createOrder = async (
 
             const orderId = `ORD-${Date.now().toString(36)}-${randomBytes(3).toString("hex").toUpperCase()}`;
             const expiresAt = Math.floor(Date.now() / 1000) + 31 * 60;
+            const customerEmail = decryptEmail(
+                {
+                    ciphertext: user.emailCiphertext,
+                    nonce: user.emailNonce,
+                    authTag: user.emailAuthTag,
+                    keyVersion: user.emailKeyVersion,
+                },
+                { table: "users", column: "email" },
+            );
+
             const session = await gateway.create({
                 orderId,
-                email: user.email,
+                email: customerEmail,
                 expiresAt,
                 lines,
             });

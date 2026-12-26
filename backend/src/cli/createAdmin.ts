@@ -1,5 +1,6 @@
 import { text } from "node:stream/consumers";
 import { ZodError } from "zod";
+import { validateEmailEncryptionConfig } from "../config/emailEncryption.js";
 import { pool } from "../db/index.js";
 import { bootstrapAdmin } from "../services/adminBootstrap.service.js";
 
@@ -13,10 +14,11 @@ if (!email || !fullName || process.stdin.isTTY) {
 }
 
 try {
+    validateEmailEncryptionConfig();
     const password = (await text(process.stdin)).replace(/\r?\n$/, "");
     const admin = await bootstrapAdmin({ email, fullName, password });
 
-    console.log(`Super admin created: ${admin.email}`);
+    console.log(`Super admin created (id: ${admin.id})`);
 } catch (error) {
     console.error(
         error instanceof ZodError

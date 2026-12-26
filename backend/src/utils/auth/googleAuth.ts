@@ -2,6 +2,7 @@ import { OAuth2Client } from "google-auth-library";
 import dotenv from "dotenv";
 import { ApiError } from "../apiError.js";
 import type { GoogleProfile } from "../../types/types.js";
+import { normalizeEmail } from "../../services/emailCrypto.service.js";
 
 dotenv.config({ quiet: true });
 
@@ -48,7 +49,7 @@ export async function exchangeCodeForProfile(
 
     return {
         googleId: payload.sub,
-        email: payload.email,
+        email: normalizeEmail(payload.email),
         emailVerified: payload.email_verified ?? false,
         name: payload.given_name ?? "unknown",
         surname: payload.family_name ?? "unknown",

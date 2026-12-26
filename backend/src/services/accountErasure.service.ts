@@ -23,8 +23,8 @@ export const eraseUser = async (tx: DatabaseTransaction, userId: string) => {
     const [user] = await tx
         .select({
             id: users.id,
-            email: users.email,
-            pendingEmail: users.pendingEmail,
+            emailLookupHash: users.emailLookupHash,
+            pendingEmailLookupHash: users.pendingEmailLookupHash,
             avatarId: users.avatarId,
         })
         .from(users)
@@ -148,9 +148,9 @@ export const eraseUser = async (tx: DatabaseTransaction, userId: string) => {
         .where(eq(oauthExchangeCodes.userId, userId));
     await tx.delete(loginAttempts).where(
         inArray(
-            loginAttempts.email,
-            [user.email, user.pendingEmail].filter(
-                (email): email is string => !!email,
+            loginAttempts.emailLookupHash,
+            [user.emailLookupHash, user.pendingEmailLookupHash].filter(
+                (hash): hash is string => !!hash,
             ),
         ),
     );

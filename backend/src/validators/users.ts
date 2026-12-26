@@ -1,23 +1,18 @@
-import { createInsertSchema } from "drizzle-zod";
-import { users } from "../db/schema.js";
 import z from "zod";
 
-export const userUpdateSchema = createInsertSchema(users, {
-    username: z
-        .string()
-        .trim()
-        .min(1, "Username must be at least 1 characters")
-        .max(255, "Username must be less than 255 characters"),
-    email: z
-        .email("Invalid email format")
-        .trim()
-        .toLowerCase()
-        .min(1, "Email is required")
-        .max(255, "Email must be less than 255 characters long"),
-})
-    .pick({
-        username: true,
-        email: true,
+export const userUpdateSchema = z
+    .object({
+        username: z
+            .string()
+            .trim()
+            .min(1, "Username must be at least 1 characters")
+            .max(255, "Username must be less than 255 characters"),
+        email: z
+            .email("Invalid email format")
+            .trim()
+            .toLowerCase()
+            .min(1, "Email is required")
+            .max(255, "Email must be less than 255 characters long"),
     })
     .partial()
     .extend({
