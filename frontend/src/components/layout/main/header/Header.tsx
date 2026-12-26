@@ -50,7 +50,14 @@ export default function Header({
     const styleMenuBorder = isMounted ? "border-t" : "";
 
     return (
-        <header className="sticky top-0 p-3 md:px-5 bg-white border-b z-50">
+        <header
+            className="sticky top-0 p-3 md:px-5 bg-white border-b z-50"
+            onKeyDown={(event) => {
+                if (event.key === "Escape" && isMounted) {
+                    handleCloseMenu();
+                }
+            }}
+        >
             <div className="flex justify-between items-center container mx-auto">
                 <div className="lg:flex-1">
                     <div className="w-max">
@@ -70,7 +77,10 @@ export default function Header({
                     />
                 </div>
                 <div className="hidden md:flex-1 md:flex md:justify-end items-center gap-5">
-                    <SearchBarHeader handleCloseMenu={handleCloseMenu} />
+                    <SearchBarHeader
+                        handleCloseMenu={handleCloseMenu}
+                        id="searchBarDesktop"
+                    />
                     <HeaderIcons
                         iconsLink={iconsLink}
                         isUserSingIn={isUserSingIn}
@@ -82,7 +92,11 @@ export default function Header({
                     />
                 </div>
                 <div ref={hamburgerRef} className="block md:hidden">
-                    <Hamburger toggled={isMounted} onToggle={toggleMenu} />
+                    <Hamburger
+                        toggled={isMounted}
+                        onToggle={toggleMenu}
+                        label="Toggle navigation menu"
+                    />
                 </div>
             </div>
             {isMounted && (
@@ -105,7 +119,10 @@ export default function Header({
                             navigationLinks={navigationLinks}
                             handleCloseMenu={handleCloseMenu}
                         />
-                        <SearchBarHeader handleCloseMenu={handleCloseMenu} />
+                        <SearchBarHeader
+                            handleCloseMenu={handleCloseMenu}
+                            id="searchBarMobile"
+                        />
                         <HeaderIcons
                             iconsLink={iconsLink}
                             isUserSingIn={isUserSingIn}

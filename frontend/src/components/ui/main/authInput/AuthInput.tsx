@@ -58,21 +58,22 @@ export default function AuthInput({
                     type={type === "password" && showPassword ? "text" : type}
                     defaultValue={defaultValue || ""}
                     placeholder={placeholder}
+                    aria-invalid={hasError ? true : undefined}
+                    aria-describedby={hasError ? `${id}-errors` : undefined}
                 />
                 {type === "password" && (
                     <button
                         type="button"
-                        tabIndex={-1}
                         aria-label={
                             showPassword ? "Hide password" : "Show password"
                         }
-                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-gray-400 transition-colors hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/15 focus-visible:ring-offset-0"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-gray-500 transition-colors hover:text-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-0"
                         onClick={handleShowPassword}
                     >
                         {showPassword ? (
-                            <LuEyeOff className="h-[18px] w-[18px]" />
+                            <LuEyeOff className="h-[18px] w-[18px]" aria-hidden="true" />
                         ) : (
-                            <LuEye className="h-[18px] w-[18px]" />
+                            <LuEye className="h-[18px] w-[18px]" aria-hidden="true" />
                         )}
                     </button>
                 )}

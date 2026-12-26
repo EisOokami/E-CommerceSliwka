@@ -22,15 +22,19 @@ const SearchBarCatalog = memo(function SearchBarCatalog() {
 
     return (
         <div className="relative">
-            <div className="flex items-center gap-1 p-3 md:p-2 lg:p-3 text-xl md:text-base lg:text-xl bg-white border border-gray-200 rounded-lg">
+            <div className="flex items-center gap-1 p-3 md:p-2 lg:p-3 text-xl md:text-base lg:text-xl bg-white border border-gray-200 rounded-lg focus-within:ring-2 focus-within:ring-neutral-900 focus-within:ring-offset-1">
                 <label htmlFor="searchBarCatalog">
-                    <IoIosSearch className="text-2xl md:text-xl lg:text-2xl cursor-text" />
+                    <span className="sr-only">Search catalog products</span>
+                    <IoIosSearch
+                        className="text-2xl md:text-xl lg:text-2xl cursor-text"
+                        aria-hidden="true"
+                    />
                 </label>
                 <input
                     id="searchBarCatalog"
                     type="text"
                     placeholder="Search"
-                    className="w-full placeholder:text-black outline-none ring-0"
+                    className="w-full placeholder:text-black focus-visible:outline-none focus-visible:ring-0"
                     onChange={(e) => {
                         handleChangeInputValue(e.target.value);
                     }}

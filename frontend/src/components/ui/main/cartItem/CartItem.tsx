@@ -1,6 +1,6 @@
 "use client";
 
-import { MouseEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import useGlobalStore from "@/stores/global";
@@ -127,16 +127,8 @@ export default function CartItem({ cartItem }: Readonly<CartItemProps>) {
         }
     };
 
-    const handleDisableRedirect = (
-        e: MouseEvent<HTMLDivElement | HTMLButtonElement>,
-    ) => {
-        e.preventDefault();
-        e.stopPropagation();
-    };
-
     return (
-        <Link
-            href={`catalog/${cartItem.product.slug}`}
+        <div
             className={`flex items-center gap-6 w-full min-h-48 px-3 py-8 hover:bg-gray-50 first:border-none border-t transition-all duration-300 ease-out ${
                 isVisible ? "opacity-100 scale-100" : "opacity-0 scale-90"
             } ${
@@ -144,33 +136,45 @@ export default function CartItem({ cartItem }: Readonly<CartItemProps>) {
                     ? "bg-red-500/20"
                     : ""
             }`}
-            target="_blank"
         >
-            <AppImage
-                src={cartItem.product.image.url}
-                alt={
-                    cartItem.product.image.alternativeText ??
-                    cartItem.product.name
-                }
-                width={100}
-                height={100}
-                className="w-20 lg:w-auto h-20 lg:h-auto object-contain"
-            />
+            <Link
+                href={`catalog/${cartItem.product.slug}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0"
+            >
+                <AppImage
+                    src={cartItem.product.image.url}
+                    alt={
+                        cartItem.product.image.alternativeText ??
+                        cartItem.product.name
+                    }
+                    width={100}
+                    height={100}
+                    className="w-20 lg:w-auto h-20 lg:h-auto object-contain"
+                />
+            </Link>
             <div className="grid xl:flex justify-between items-center gap-2 w-full">
                 <div className="md:flex-1 grid gap-2">
-                    <h3 className="lg:text-xl text-pretty font-medium">
-                        {cartItem.product.name}
-                    </h3>
+                    <Link
+                        href={`catalog/${cartItem.product.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hover:underline w-fit"
+                    >
+                        <h3 className="lg:text-xl text-pretty font-medium">
+                            {cartItem.product.name}
+                        </h3>
+                    </Link>
                     <span className="text-sm lg:text-base">
                         Max quantity: {cartItem.product.quantity}
                     </span>
                 </div>
                 <div className="grid sm:flex justify-start items-center gap-2 md:gap-6">
-                    <div
-                        className="flex items-center gap-1"
-                        onClick={(e) => handleDisableRedirect(e)}
-                    >
+                    <div className="flex items-center gap-1">
                         <button
+                            type="button"
+                            aria-label={`Decrease quantity of ${cartItem.product.name}`}
                             className={`p-2 hover:bg-white rounded-lg transition ${
                                 quantityValue <= 1 ||
                                 quantityValue > cartItem.product.quantity
@@ -184,10 +188,11 @@ export default function CartItem({ cartItem }: Readonly<CartItemProps>) {
                             }
                             onClick={handleRemoveQuantityToProduct}
                         >
-                            <FaMinus />
+                            <FaMinus aria-hidden="true" />
                         </button>
                         <input
                             type="number"
+                            aria-label={`Quantity for ${cartItem.product.name}`}
                             disabled={isPending}
                             className={`text-center w-10 py-0.5 md:py-1 bg-white border rounded-lg ${
                                 quantityValue > cartItem.product.quantity ||
@@ -204,6 +209,8 @@ export default function CartItem({ cartItem }: Readonly<CartItemProps>) {
                             value={quantityValue.toString()}
                         />
                         <button
+                            type="button"
+                            aria-label={`Increase quantity of ${cartItem.product.name}`}
                             className={`p-2 hover:bg-white rounded-lg transition ${
                                 quantityValue < 1 ||
                                 quantityValue >= cartItem.product.quantity
@@ -217,31 +224,30 @@ export default function CartItem({ cartItem }: Readonly<CartItemProps>) {
                             }
                             onClick={handleAddQuantityToProduct}
                         >
-                            <FaPlus />
+                            <FaPlus aria-hidden="true" />
                         </button>
                     </div>
                     <div className="flex justify-start items-center gap-2 md:gap-6">
-                        <h1 className="text-xl lg:text-2xl font-medium">
+                        <span className="text-xl lg:text-2xl font-medium">
                             $
                             {cartItem.product.isDiscount &&
                             cartItem.product.discountedPrice
                                 ? cartItem.product.discountedPrice *
                                   quantityValue
                                 : cartItem.product.price * quantityValue}
-                        </h1>
+                        </span>
                         <button
+                            type="button"
+                            aria-label={`Remove ${cartItem.product.name} from cart`}
                             disabled={isPending}
-                            onClick={(e) => {
-                                handleDisableRedirect(e);
-                                handleDeleteProductFromCart();
-                            }}
+                            onClick={handleDeleteProductFromCart}
                             className="p-1 hover:bg-white rounded-lg transition"
                         >
-                            <IoCloseOutline className="text-3xl" />
+                            <IoCloseOutline className="text-3xl" aria-hidden="true" />
                         </button>
                     </div>
                 </div>
             </div>
-        </Link>
+        </div>
     );
 }

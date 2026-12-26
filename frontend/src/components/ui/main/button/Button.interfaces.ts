@@ -8,6 +8,7 @@ export interface InlineButtonProps {
     onClick?: () => void;
     type?: "button" | "reset" | "submit";
     isLoading?: boolean;
+    disabled?: boolean;
     spinnerClassName?: string;
     tabIndex?: number;
 }

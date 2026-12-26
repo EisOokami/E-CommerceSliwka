@@ -1,6 +1,6 @@
 "use client";
 
-import { MouseEvent, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import useGlobalStore from "@/stores/global";
 import useWishlistStore from "@/stores/wishlist";
 import Link from "next/link";
@@ -74,23 +74,18 @@ export default function WishlistItem({
         }
     };
 
-    const handleDisableRedirect = (
-        e: MouseEvent<HTMLDivElement | HTMLButtonElement>,
-    ) => {
-        e.preventDefault();
-        e.stopPropagation();
-    };
-
     return (
-        <Link
-            href={`/catalog/${wishlist.product.slug}`}
+        <article
             className={`transition-all duration-300 ease-out ${
                 isVisible ? "opacity-100 scale-100" : "opacity-0 scale-90"
             }`}
         >
             <div className="p-3 bg-white rounded-lg shadow-sm hover:shadow-md transition-shadow duration-300 overflow-hidden">
                 <div className="md:flex">
-                    <div className="flex justify-center md:w-1/4 h-48 md:h-auto">
+                    <Link
+                        href={`/catalog/${wishlist.product.slug}`}
+                        className="flex justify-center md:w-1/4 h-48 md:h-auto"
+                    >
                         <AppImage
                             src={wishlist.product.image.url}
                             alt={wishlist.product.name}
@@ -98,12 +93,17 @@ export default function WishlistItem({
                             height={500}
                             className="w-60 object-contain"
                         />
-                    </div>
+                    </Link>
                     <div className="p-4 md:p-6 md:w-3/4 flex flex-col">
                         <div className="block flex-1">
-                            <h3 className="text-xl font-medium text-gray-900 mb-1 hover:text-blue-600 transition-colors">
-                                {wishlist.product.name}
-                            </h3>
+                            <Link
+                                href={`/catalog/${wishlist.product.slug}`}
+                                className="hover:underline"
+                            >
+                                <h3 className="text-xl font-medium text-gray-900 mb-1 hover:text-blue-600 transition-colors">
+                                    {wishlist.product.name}
+                                </h3>
+                            </Link>
                             <p className="text-sm text-gray-500 mb-3">
                                 {wishlist.product.category.category}
                             </p>
@@ -126,25 +126,25 @@ export default function WishlistItem({
                             </div>
                             <div className="flex flex-row-reverse md:flex-row items-center gap-2 md:gap-0 md:space-x-2">
                                 <button
-                                    onClick={(e) => {
-                                        handleDisableRedirect(e);
-                                        handleDeleteProductFromWishlist();
-                                    }}
+                                    type="button"
+                                    aria-label={`Remove ${wishlist.product.name} from wishlist`}
+                                    onClick={handleDeleteProductFromWishlist}
                                     className="p-2 text-gray-500 hover:text-red-600 transition-colors"
                                 >
-                                    <FaRegTrashCan className="text-xl" />
+                                    <FaRegTrashCan className="text-xl" aria-hidden="true" />
                                 </button>
                                 <Button
+                                    isLink
+                                    href={`/catalog/${wishlist.product.slug}`}
                                     theme="dark"
                                     text="Buy now"
                                     className="w-max"
-                                    tabIndex={-1}
                                 />
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
-        </Link>
+        </article>
     );
 }

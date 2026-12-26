@@ -14,15 +14,16 @@ const Button = memo(function Button({
     onClick,
     type = "button",
     isLoading = false,
+    disabled = false,
     spinnerClassName = "",
     tabIndex,
 }: Readonly<InlineButtonProps>) {
     const styleTheme =
         theme === "dark" && inline
-            ? "text-black hover:bg-gray-100 border-black focus:ring-2 focus:ring-gray-300 transition"
+            ? "text-black hover:bg-gray-100 border-black focus-visible:ring-2 focus-visible:ring-neutral-900 transition"
             : theme === "dark" && !inline
-              ? "text-white bg-black hover:bg-gray-900 border-black focus:ring-2 focus:ring-gray-300 transition"
-              : "text-white hover:bg-white/20 border-white focus:ring-2 focus:ring-gray-300 transition";
+              ? "text-white bg-black hover:bg-gray-900 border-black focus-visible:ring-2 focus-visible:ring-neutral-900 transition"
+              : "text-white hover:bg-white/20 border-white focus-visible:ring-2 focus-visible:ring-white transition";
 
     return (
         <>
@@ -47,7 +48,8 @@ const Button = memo(function Button({
                         }`,
                     )}
                     type={type}
-                    disabled={isLoading}
+                    disabled={isLoading || disabled}
+                    aria-disabled={isLoading || disabled || undefined}
                     tabIndex={tabIndex}
                 >
                     {text}

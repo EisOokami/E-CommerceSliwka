@@ -25,6 +25,12 @@ export default async function StoreLayout({
 
     return (
         <div className="min-h-svh flex flex-col">
+            <a
+                href="#main-content"
+                className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[200] focus:bg-white focus:text-black focus:px-4 focus:py-2 focus:rounded focus:ring-2 focus:ring-neutral-900"
+            >
+                Skip to main content
+            </a>
             <CustomerSession
                 id={user.data?.id ?? null}
                 cartCount={cartCount}
@@ -41,7 +47,9 @@ export default async function StoreLayout({
                 globalProductsInCartCount={cartCount}
                 globalProductsInWishlistCount={wishlistCount}
             />
-            {children}
+            <div id="main-content" tabIndex={-1} className="flex flex-1 flex-col outline-none">
+                {children}
+            </div>
             <Footer data={global.data.footer} />
         </div>
     );

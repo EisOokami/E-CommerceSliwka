@@ -305,11 +305,13 @@ export default function ReviewInput({
 
     return (
         <form action={formAction} className="grid gap-5">
-            <div className="flex items-center gap-2 px-5 md:px-10 py-2.5 md:py-5 border rounded-xl">
+            <div className="flex items-center gap-2 px-5 md:px-10 py-2.5 md:py-5 border rounded-xl focus-within:ring-2 focus-within:ring-neutral-900 focus-within:ring-offset-1">
                 <textarea
                     name="description"
+                    aria-label="Write your review"
+                    placeholder="Write your review..."
                     rows={1}
-                    className="w-full md:text-xl outline-none ring-0"
+                    className="w-full md:text-xl focus-visible:outline-none focus-visible:ring-0"
                     defaultValue={
                         formState?.formData?.get("description")?.toString() ??
                         ""
@@ -326,13 +328,16 @@ export default function ReviewInput({
                 <label
                     htmlFor="images"
                     tabIndex={0}
+                    aria-label="Attach review images"
+                    className="rounded p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
                     onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
                             document.getElementById("images")?.click();
                         }
                     }}
                 >
-                    <MdOutlineImage className="text-2xl md:text-3xl text-gray-500 cursor-pointer" />
+                    <MdOutlineImage className="text-2xl md:text-3xl text-gray-500 cursor-pointer" aria-hidden="true" />
                 </label>
             </div>
             <div className="grid md:flex md:justify-between md:items-start gap-3">
@@ -354,10 +359,11 @@ export default function ReviewInput({
                                     />
                                     <button
                                         type="button"
-                                        className="absolute -top-2 -right-2.5 w-min h-min p-1 text-white bg-red-500 rounded-full z-40"
+                                        aria-label={`Remove image ${image.name}`}
+                                        className="absolute -top-2 -right-2.5 w-min h-min p-1 text-white bg-red-600 rounded-full z-40"
                                         onClick={() => handleDeleteImage(i)}
                                     >
-                                        <IoClose className="text-lg" />
+                                        <IoClose className="text-lg" aria-hidden="true" />
                                     </button>
                                 </div>
                             ) : null,

@@ -32,6 +32,7 @@ export default function SocialMedia({
                 <Link
                     key={id}
                     href={url ?? ""}
+                    aria-label={text.length ? text : `Social link ${id}`}
                     className={styles.footer__icons}
                     target="_blank"
                     rel="noopener noreferrer"

@@ -30,56 +30,93 @@ const Rating = memo(function Rating({
         }
     };
 
+    if (!isEdited) {
+        return (
+            <div
+                className="flex items-center gap-0.5"
+                role="img"
+                aria-label={`Rated ${rating} out of ${maxStars} stars`}
+            >
+                {[...Array(rating)].map((_, index) => (
+                    <span key={index + 20} aria-hidden="true">
+                        <FaStar
+                            className={twMerge(
+                                `text-yellow-300 ${starsClassName}`,
+                            )}
+                        />
+                    </span>
+                ))}
+                {[...Array(Math.max(0, maxStars - rating))].map((_, index) => (
+                    <span key={index} aria-hidden="true">
+                        <FaRegStar
+                            className={twMerge(
+                                `text-gray-300 ${starsClassName}`,
+                            )}
+                        />
+                    </span>
+                ))}
+            </div>
+        );
+    }
+
     return (
-        <div className="flex items-center gap-0.5">
-            {[...Array(rating)].map((_, i) => (
-                <button
-                    key={i + 20}
-                    type="button"
-                    onMouseEnter={() =>
-                        isEdited ? setHover(i + 1) : undefined
-                    }
-                    onMouseLeave={() => setHover(null)}
-                    onClick={() => (isEdited ? handleClick(i + 1) : undefined)}
-                >
-                    <FaStar
-                        className={twMerge(
-                            `transition-colors duration-200 ${
-                                (hover ?? rating) >= i + 1
-                                    ? "text-yellow-300"
-                                    : "text-gray-300"
-                            } ${
-                                isEdited ? "cursor-pointer" : ""
-                            } ${starsClassName}`,
-                        )}
-                    />
-                </button>
-            ))}
-            {[...Array(maxStars - rating)].map((_, i) => (
-                <button
-                    key={i}
-                    type="button"
-                    onMouseEnter={() =>
-                        isEdited ? setHover(rating + i + 1) : undefined
-                    }
-                    onMouseLeave={() => setHover(null)}
-                    onClick={() =>
-                        isEdited ? handleClick(rating + i + 1) : undefined
-                    }
-                >
-                    <FaRegStar
-                        className={twMerge(
-                            `transition-colors duration-200 ${
-                                (hover ?? rating + i + 1) >= rating + i + 1
-                                    ? "text-yellow-300"
-                                    : "text-gray-300"
-                            } ${
-                                isEdited ? "cursor-pointer" : ""
-                            } ${starsClassName}`,
-                        )}
-                    />
-                </button>
-            ))}
+        <div
+            className="flex items-center gap-0.5"
+            role="group"
+            aria-label="Star rating"
+        >
+            {[...Array(rating)].map((_, index) => {
+                const value = index + 1;
+
+                return (
+                    <button
+                        key={index + 20}
+                        type="button"
+                        aria-label={`Rate ${value} out of ${maxStars} stars`}
+                        aria-pressed={rating === value}
+                        onMouseEnter={() => setHover(value)}
+                        onMouseLeave={() => setHover(null)}
+                        onClick={() => handleClick(value)}
+                    >
+                        <FaStar
+                            aria-hidden="true"
+                            className={twMerge(
+                                `transition-colors duration-200 ${
+                                    (hover ?? rating) >= value
+                                        ? "text-yellow-300"
+                                        : "text-gray-300"
+                                } cursor-pointer ${starsClassName}`,
+                            )}
+                        />
+                    </button>
+                );
+            })}
+            {[...Array(Math.max(0, maxStars - rating))].map((_, index) => {
+                const value = rating + index + 1;
+
+                return (
+                    <button
+                        key={index}
+                        type="button"
+                        aria-label={`Rate ${value} out of ${maxStars} stars`}
+                        aria-pressed={rating === value}
+                        onMouseEnter={() => setHover(value)}
+                        onMouseLeave={() => setHover(null)}
+                        onClick={() => handleClick(value)}
+                    >
+                        <FaRegStar
+                            aria-hidden="true"
+                            className={twMerge(
+                                `transition-colors duration-200 ${
+                                    (hover ?? value) >= value
+                                        ? "text-yellow-300"
+                                        : "text-gray-300"
+                                } cursor-pointer ${starsClassName}`,
+                            )}
+                        />
+                    </button>
+                );
+            })}
         </div>
     );
 });

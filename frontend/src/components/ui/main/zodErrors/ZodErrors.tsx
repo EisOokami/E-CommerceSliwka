@@ -9,10 +9,11 @@ export function ZodErrors({ error }: Readonly<ZodErrorsProps>) {
     return error.map((err: string, index: number) => (
         <div
             key={index}
-            className="flex items-center gap-1 py-1 text-sm text-red-500"
+            role="alert"
+            className="flex items-center gap-1 py-1 text-sm text-red-600"
         >
             <div>
-                <MdErrorOutline className="text-lg" />
+                <MdErrorOutline className="text-lg" aria-hidden="true" />
             </div>
             <p>{err}</p>
         </div>

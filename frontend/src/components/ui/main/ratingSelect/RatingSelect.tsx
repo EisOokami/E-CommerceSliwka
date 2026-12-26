@@ -53,6 +53,13 @@ const RatingSelect = memo(function RatingSelect() {
     return (
         <div
             className="relative w-full md:w-52"
+            onKeyDown={(event) => {
+                if (event.key === "Escape" && isVisible) {
+                    handleCloseList();
+
+                    btnRef.current?.focus();
+                }
+            }}
             onBlur={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget)) {
                     handleCloseList();
@@ -61,15 +68,21 @@ const RatingSelect = memo(function RatingSelect() {
         >
             <button
                 ref={btnRef}
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={isVisible}
+                aria-label={`Filter by rating: ${selectedValue}`}
                 className="flex justify-between items-center w-full px-4 py-2 text-left outline outline-1 outline-[#e5e7eb] focus:outline-black rounded-md"
                 onClick={toggleList}
             >
                 {selectedValue}
-                <IoChevronDown />
+                <IoChevronDown aria-hidden="true" />
             </button>
             {isMounted && (
                 <ul
                     ref={selectRef}
+                    role="listbox"
+                    aria-label="Rating filter options"
                     className={`absolute mt-1 w-full bg-white border border-gray-200 rounded-md shadow-md z-50 transition-all duration-200 ease-out ${
                         isVisible
                             ? "opacity-100 scale-100"
@@ -79,14 +92,19 @@ const RatingSelect = memo(function RatingSelect() {
                     {options.map((option) => (
                         <li
                             key={option.value}
-                            onClick={() =>
-                                handleUpdateProductRating(
-                                    option.value,
-                                    option.label,
-                                )
-                            }
+                            role="option"
+                            aria-selected={selectedValue === option.label}
                         >
-                            <button className="text-left w-full px-4 py-2 hover:bg-gray-100 cursor-pointer transition">
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    handleUpdateProductRating(
+                                        option.value,
+                                        option.label,
+                                    )
+                                }
+                                className="text-left w-full px-4 py-2 hover:bg-gray-100 cursor-pointer transition"
+                            >
                                 {option.label}
                             </button>
                         </li>

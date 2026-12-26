@@ -35,6 +35,7 @@ export default function ColorSelector({
                                     type="button"
                                     disabled
                                     aria-disabled="true"
+                                    aria-label={`${colorData.colorName} (unavailable)`}
                                     className={`p-1 opacity-40 cursor-not-allowed ${
                                         isCurrent
                                             ? "outline outline-1 outline-black rounded-full"
@@ -42,6 +43,7 @@ export default function ColorSelector({
                                     }`}
                                 >
                                     <div
+                                        aria-hidden="true"
                                         className="w-9 h-9 border border-gray-400 rounded-full"
                                         style={{
                                             backgroundColor: colorData.colorHex,
@@ -51,7 +53,9 @@ export default function ColorSelector({
                             ) : (
                                 <Link
                                     href={`/catalog/${colorData.productSlug}`}
-                                    className={`p-1 ${
+                                    aria-label={colorData.colorName}
+                                    aria-current={isCurrent ? "page" : undefined}
+                                    className={`p-1 rounded-full ${
                                         isCurrent
                                             ? "outline outline-1 outline-black rounded-full pointer-events-none"
                                             : ""
@@ -59,6 +63,7 @@ export default function ColorSelector({
                                     tabIndex={isCurrent ? -1 : undefined}
                                 >
                                     <div
+                                        aria-hidden="true"
                                         className="w-9 h-9 border border-gray-400 rounded-full"
                                         style={{
                                             backgroundColor: colorData.colorHex,

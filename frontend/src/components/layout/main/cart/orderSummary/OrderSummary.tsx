@@ -138,7 +138,11 @@ export default function OrderSummary({
                     name or address.
                 </p>
             </div>
-            {checkoutError && <p className="text-red-600">{checkoutError}</p>}
+            {checkoutError && (
+                <p role="alert" className="text-red-600">
+                    {checkoutError}
+                </p>
+            )}
             {isPending || hasPendingMutations ? (
                 <Button
                     text="Loading"
@@ -150,7 +154,8 @@ export default function OrderSummary({
                 <Button
                     text="Checkout"
                     theme="dark"
-                    className="w-full ring-4 ring-red-500 cursor-not-allowed"
+                    disabled
+                    className="w-full ring-4 ring-red-500 cursor-not-allowed opacity-70"
                 />
             ) : (
                 <Button

@@ -61,27 +61,29 @@ const ProfileButton = memo(function ProfileButton({
     };
 
     return (
-        <div className="relative">
-            {!isVisible && (
-                <Tooltip message={text}>
-                    <button
-                        ref={btnRef}
-                        onClick={toggleDropdown}
-                        className="flex items-center"
-                    >
-                        <IoPersonOutline />
-                    </button>
-                </Tooltip>
-            )}
-            {isVisible && (
+        <div
+            className="relative"
+            onKeyDown={(event) => {
+                if (event.key === "Escape" && isVisible) {
+                    handleCloseDropdown();
+
+                    btnRef.current?.focus();
+                }
+            }}
+        >
+            <Tooltip message={isVisible ? "" : text}>
                 <button
                     ref={btnRef}
+                    type="button"
+                    aria-label="Account menu"
+                    aria-expanded={isVisible}
+                    aria-haspopup="menu"
                     onClick={toggleDropdown}
                     className="flex items-center"
                 >
-                    <IoPersonOutline />
+                    <IoPersonOutline aria-hidden="true" />
                 </button>
-            )}
+            </Tooltip>
             {isMounted && (
                 <div
                     ref={dropdownRef}

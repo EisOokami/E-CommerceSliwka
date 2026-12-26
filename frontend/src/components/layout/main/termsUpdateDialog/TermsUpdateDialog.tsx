@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { acceptTermsAction } from "@/data/main/actions/legalActions";
@@ -14,6 +14,63 @@ export default function TermsUpdateDialog() {
     const [error, setError] = useState<string | null>(null);
     const [pending, startTransition] = useTransition();
     const router = useRouter();
+    const dialogRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) {
+            return;
+        }
+
+        const dialog = dialogRef.current;
+
+        if (!dialog) {
+            return;
+        }
+
+        const getFocusable = () =>
+            Array.from(
+                dialog.querySelectorAll<HTMLElement>(
+                    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                ),
+            );
+
+        const firstFocusable = getFocusable()[0];
+
+        firstFocusable?.focus();
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== "Tab") {
+                return;
+            }
+
+            const focusables = getFocusable();
+
+            if (focusables.length === 0) {
+                event.preventDefault();
+
+                return;
+            }
+
+            const firstElement = focusables[0];
+            const lastElement = focusables[focusables.length - 1];
+
+            if (event.shiftKey && document.activeElement === firstElement) {
+                event.preventDefault();
+                lastElement?.focus();
+
+                return;
+            }
+
+            if (!event.shiftKey && document.activeElement === lastElement) {
+                event.preventDefault();
+                firstElement?.focus();
+            }
+        };
+
+        document.addEventListener("keydown", handleKeyDown);
+
+        return () => document.removeEventListener("keydown", handleKeyDown);
+    }, [open]);
 
     if (!open) {
         return null;
@@ -45,8 +102,16 @@ export default function TermsUpdateDialog() {
     };
 
     return (
-        <div className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-4">
-            <div className="grid gap-5 w-full max-w-md p-6 bg-white rounded-xl shadow-xl">
+        <div
+            className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="terms-update-title"
+        >
+            <div
+                ref={dialogRef}
+                className="grid gap-5 w-full max-w-md p-6 bg-white rounded-xl shadow-xl"
+            >
                 <h2 id="terms-update-title" className="text-2xl font-bold">
                     Updated Terms and Privacy Policy
                 </h2>
@@ -82,7 +147,11 @@ export default function TermsUpdateDialog() {
                         </Link>
                     </label>
                 </div>
-                {error && <p className="text-red-600">{error}</p>}
+                {error && (
+                    <p role="alert" className="text-red-600">
+                        {error}
+                    </p>
+                )}
                 <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
                     <Button
                         text="Sign out"

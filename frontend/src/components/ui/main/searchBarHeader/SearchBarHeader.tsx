@@ -13,6 +13,7 @@ import SearchItem from "../searchItem/SearchItem";
 
 const SearchBarHeader = memo(function SearchBarHeader({
     handleCloseMenu,
+    id = "searchBar",
 }: Readonly<SearchBarHeaderProps>) {
     const [isMounted, setIsMounted] = useState<boolean>(false);
     const [isVisible, setIsVisible] = useState<boolean>(false);
@@ -98,16 +99,17 @@ const SearchBarHeader = memo(function SearchBarHeader({
         >
             <div
                 ref={searchBarRef}
-                className="flex items-center gap-1 p-2 lg:p-3 text-xl bg-white border border-gray-200 rounded-lg"
+                className="flex items-center gap-1 p-2 lg:p-3 text-xl bg-white border border-gray-200 rounded-lg focus-within:ring-2 focus-within:ring-neutral-900 focus-within:ring-offset-1"
             >
-                <label htmlFor="searchBar">
-                    <IoIosSearch className="text-2xl cursor-text" />
+                <label htmlFor={id}>
+                    <span className="sr-only">Search products</span>
+                    <IoIosSearch className="text-2xl cursor-text" aria-hidden="true" />
                 </label>
                 <input
-                    id="searchBar"
+                    id={id}
                     type="text"
                     placeholder="Search"
-                    className="placeholder:text-black outline-none ring-0"
+                    className="placeholder:text-black focus-visible:outline-none focus-visible:ring-0"
                     onChange={(e) => {
                         requestVersion.current++;
 
@@ -135,7 +137,9 @@ const SearchBarHeader = memo(function SearchBarHeader({
                     }`}
                 >
                     {searchError ? (
-                        <p className="p-4">{searchError}</p>
+                        <p role="alert" className="p-4">
+                            {searchError}
+                        </p>
                     ) : products.length > 0 ? (
                         <div className="py-2">
                             {products.slice(0, 5).map((productData) => (

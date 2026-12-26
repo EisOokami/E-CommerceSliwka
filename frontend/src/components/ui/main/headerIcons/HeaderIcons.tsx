@@ -64,23 +64,38 @@ export default function HeaderIcons({
         <div className="flex justify-around md:justify-normal items-center gap-5 text-2xl">
             {iconsLink.map(({ id, url, text }) => {
                 if (!text.includes("profile")) {
+                    const effectiveCartCount =
+                        productsInCartCount !== null &&
+                        productsInCartCount >= 0
+                            ? productsInCartCount
+                            : globalProductsInCartCount;
+                    const effectiveWishlistCount =
+                        productsInWishlistCount !== null &&
+                        productsInWishlistCount >= 0
+                            ? productsInWishlistCount
+                            : globalProductsInWishlistCount;
+                    const label = text.includes("wishlist")
+                        ? effectiveWishlistCount > 0
+                            ? `Wishlist (${effectiveWishlistCount} items)`
+                            : "Wishlist"
+                        : text.includes("cart")
+                          ? effectiveCartCount > 0
+                              ? `Shopping cart (${effectiveCartCount} items)`
+                              : "Shopping cart"
+                          : text;
+
                     return (
                         <Tooltip key={id} message={text}>
                             <Link
                                 href={url ?? ""}
                                 onClick={handleCloseMenu}
+                                aria-label={label}
                                 className="relative"
                             >
                                 {selectHeaderIcon(
                                     text,
-                                    productsInCartCount !== null &&
-                                        productsInCartCount >= 0
-                                        ? productsInCartCount
-                                        : globalProductsInCartCount,
-                                    productsInWishlistCount !== null &&
-                                        productsInWishlistCount >= 0
-                                        ? productsInWishlistCount
-                                        : globalProductsInWishlistCount,
+                                    effectiveCartCount,
+                                    effectiveWishlistCount,
                                 )}
                             </Link>
                         </Tooltip>
