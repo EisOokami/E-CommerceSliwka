@@ -89,6 +89,29 @@ export function errorMiddleware(
         return;
     }
 
+    if (
+        typeof error === "object" &&
+        error &&
+        "statusCode" in error &&
+        typeof error.statusCode === "number" &&
+        error.statusCode >= 400 &&
+        error.statusCode < 500
+    ) {
+        const message =
+            error.statusCode === 404
+                ? "Not found"
+                : error.statusCode === 403
+                  ? "Forbidden"
+                  : "Bad request";
+
+        res.status(error.statusCode).json({
+            status: "error",
+            message,
+        });
+
+        return;
+    }
+
     const cause = error instanceof Error && error.cause ? error.cause : error;
 
     if (

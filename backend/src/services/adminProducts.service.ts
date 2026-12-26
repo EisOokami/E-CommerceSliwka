@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import {
     files,

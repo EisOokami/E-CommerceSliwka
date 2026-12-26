@@ -64,7 +64,7 @@ export async function middleware(request: NextRequest) {
                 invalidSession = true;
             }
 
-            if (!session.ok) {
+            if (session.status !== 401 && !session.ok) {
                 return new NextResponse(
                     "Account service unavailable. Please retry.",
                     { status: 503 },
