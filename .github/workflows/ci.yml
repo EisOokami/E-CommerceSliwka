@@ -1,0 +1,242 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+  TERMS_VERSION: "2026-01"
+  PRIVACY_VERSION: "2026-01"
+
+jobs:
+  backend-quality:
+    name: Backend Lint, Typecheck, Build & Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run test:coverage
+      - name: Upload backend coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage/
+          retention-days: 14
+
+  frontend-quality:
+    name: Frontend Lint, Typecheck & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      API_URL: http://127.0.0.1:3001
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:3001
+      ADMIN_API_ORIGIN: http://127.0.0.1:3001
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+
+  integration:
+    name: Live PostgreSQL 18 Integration Tests
+    needs: [backend-quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: sliwka_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d sliwka_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgres://test:test@127.0.0.1:5432/sliwka_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run test:integration
+
+  e2e:
+    name: Playwright E2E (Chromium)
+    needs: [backend-quality, frontend-quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: sliwka_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d sliwka_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci
+        working-directory: backend
+      - run: npm ci
+        working-directory: frontend
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Build backend & frontend
+        env:
+          API_URL: http://127.0.0.1:3001
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:3001
+          ADMIN_API_ORIGIN: http://127.0.0.1:3001
+        run: |
+          npm --prefix backend run build
+          npm --prefix frontend run build
+      - name: Initialize DB and run Playwright E2E
+        env:
+          DATABASE_URL: postgres://test:test@127.0.0.1:5432/sliwka_test
+          PORT: "3001"
+          HOSTS: localhost,127.0.0.1,localhost:3001,127.0.0.1:3001
+          CORS_URLS: http://127.0.0.1:3100,http://localhost:3100
+          FRONTEND_URL: http://127.0.0.1:3100
+          ADMIN_ORIGINS: http://127.0.0.1:3100,http://localhost:3100
+          API_URL: http://127.0.0.1:3001
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:3001
+          ADMIN_API_ORIGIN: http://127.0.0.1:3001
+          NODE_ENV: test
+          LOG_LEVEL: error
+          RETENTION_CLEANUP: "false"
+        run: |
+          set -e
+          export COOKIE_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          export ACCESS_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          export REFRESH_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          export CSRF_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          export BFF_SHARED_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          export MFA_ENCRYPTION_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
+          export EMAIL_ENCRYPTION_KEYS="1:$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
+          export EMAIL_ENCRYPTION_ACTIVE_KEY_VERSION=1
+          export EMAIL_BLIND_INDEX_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
+          (cd backend && npx tsx scripts/generate-baseline.mjs && node scripts/migrate.mjs --initialize)
+          cleanup() { kill ${BE_PID:-} ${FE_PID:-} 2>/dev/null || true; }
+          trap cleanup EXIT
+          node backend/dist/app.js &
+          BE_PID=$!
+          for i in $(seq 1 30); do
+            if (echo >/dev/tcp/127.0.0.1/3001) 2>/dev/null; then break; fi
+            sleep 0.5
+          done
+          npm --prefix frontend run start -- -p 3100 -H 127.0.0.1 &
+          FE_PID=$!
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:3100/ >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          E2E_BASE_URL=http://127.0.0.1:3100 npm --prefix frontend exec playwright test
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 14
+
+  docker-validate:
+    name: Docker Build & Compose Validation
+    needs: [backend-quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci_dummy_password
+          POSTGRES_DB: ci_db
+          GRAFANA_ADMIN_PASSWORD: ci_dummy_password
+        run: |
+          touch .env
+          docker compose -f docker-compose.yml config >/dev/null
+          rm -f .env
+      - name: Build backend Docker image
+        run: docker build -t e-commerce-sliwka-backend:ci backend
+
+  dependency-audit:
+    name: Dependency Vulnerability Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Block on critical vulnerabilities (backend)
+        working-directory: backend
+        run: npm audit --audit-level=critical
+      - name: Warn on moderate/high vulnerabilities (backend)
+        working-directory: backend
+        continue-on-error: true
+        run: npm audit --audit-level=moderate
+      - name: Block on critical vulnerabilities (frontend)
+        working-directory: frontend
+        run: npm audit --audit-level=critical
+      - name: Warn on moderate/high vulnerabilities (frontend)
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --audit-level=moderate
