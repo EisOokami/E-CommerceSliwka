@@ -18,6 +18,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY assets ./assets
 COPY scripts ./scripts
+COPY docs ./docs
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/migrations ./migrations
 

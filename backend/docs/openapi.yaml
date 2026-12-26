@@ -1,0 +1,3774 @@
+openapi: "3.1.0"
+info:
+  title: E-CommerceSliwka API
+  version: "0.19.0-dev.1"
+  description: |
+    REST API specification for the **E-CommerceSliwka** backend (Express 5, TypeScript, PostgreSQL + Drizzle ORM, Stripe).
+
+    ### Two Security Domains
+    1. **Storefront API (`/api/*` excluding `/api/admin/*`)**:
+       - JWT Bearer access tokens (`Authorization: Bearer <accessToken>`)
+       - `refreshToken` httpOnly cookie for token rotation/logout
+       - Double-submit CSRF protection (`csrfToken` cookie matching `X-CSRF-Token` header)
+       - Global rate limiter (300 req / 15 min, skips `/files/*`)
+    2. **Admin API (`/api/admin/*`)**:
+       - Mounted before global storefront CORS/CSRF/rate-limit with isolated `adminSecurity` middleware (`Cache-Control: no-store`, HTTPS required in production, exact `Origin` allowlist against `ADMIN_ORIGINS`)
+       - `admin_session` httpOnly cookie (43-char base64url token)
+       - `admin_csrf` httpOnly cookie (issued by `GET /api/admin/auth/csrf`) matching `X-CSRF-Token` header
+       - RBAC permissions (`super_admin`, `admin`, `manager`, `support`)
+       - Step-up re-authentication (`_reauth: { password, code? }`) on sensitive/destructive mutations
+
+    ### Email Encryption & Stripe
+    - Customer and admin email addresses are stored encrypted at rest (AES-256-GCM) with independent HMAC-SHA-256 blind indexes.
+    - Checkout runs in Stripe test mode (`sk_test_*` / `rk_test_*`).
+
+    ### Known Implementation Notes
+    - `src/routes/wishlists.route.ts` registers `GET /` twice (`getWishlists` followed by `getWishlistsCount`). Because Express matches the first handler, `getWishlistsCount` is shadowed/unreachable and not counted among the 106 reachable endpoints.
+    - `POST /api/auth/mfa/verify` sets `csrfToken` with `httpOnly: true`.
+    - `DELETE /api/admin/reviews/{id}` currently parses `reviewModerationSchema` (`{ visible, _reauth }`) after step-up verification removes `_reauth`.
+
+    ### Production Toggles
+    - `ENABLE_SWAGGER=true|false` (defaults to `true` in development, `false` in production)
+    - `SWAGGER_INCLUDE_ADMIN=true|false` (defaults to `true` in development, `false` in production — strips all `/api/admin/*` paths, Admin tags, and Admin security schemes from `/api-docs` and `/api-docs.json`)
+    - `SWAGGER_SERVER_URL` (overrides the primary server URL at runtime)
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:3001
+    description: Local development server
+  - url: https://api-ecommerce.example.com
+    description: Production server placeholder (override via SWAGGER_SERVER_URL)
+tags:
+  - name: Authentication
+    description: Storefront registration, email verification, password & MFA login, token refresh, logout, password reset, and Google OAuth.
+  - name: Users
+    description: Authenticated storefront user profile, GDPR export, legal consent, email/password updates, and account deletion.
+  - name: Products
+    description: Public catalog search, facets, filter options, categories, pricing range, counts, and product details.
+  - name: Cart
+    description: Authenticated customer shopping cart management.
+  - name: Orders
+    description: Order history, Stripe Checkout session creation, payment confirmation, and cancellation.
+  - name: Reviews
+    description: Authenticated customer product reviews.
+  - name: Wishlists
+    description: Authenticated customer wishlist management.
+  - name: Uploads
+    description: Authenticated customer image uploads (avatars, review photos, general files — converted to WebP via Sharp).
+  - name: Files
+    description: Public static serving of processed upload images.
+  - name: Admin Auth
+    description: Admin CSRF token issuance, session login, MFA verification/management, password change, session management, and security events.
+  - name: Admin Dashboard & Settings
+    description: Admin dashboard metrics and store configuration settings.
+  - name: Admin Products & Images
+    description: Admin product CRUD, product categories list, and product image uploads/deletions.
+  - name: Admin Catalog
+    description: Admin management of categories, product review moderation, and discount coupons.
+  - name: Admin Orders
+    description: Admin order listing, detail view, and delivery status updates.
+  - name: Admin Users & Admins
+    description: Admin customer management, admin account RBAC management, and admin session revocation.
+  - name: Admin Audit Logs
+    description: Administrative audit trail viewer.
+  - name: Admin AI
+    description: Admin Gemini-powered product autofill and description generator.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Storefront customer JWT access token.
+    refreshTokenCookie:
+      type: apiKey
+      in: cookie
+      name: refreshToken
+      description: Storefront httpOnly refresh token cookie.
+    csrfCookie:
+      type: apiKey
+      in: cookie
+      name: csrfToken
+      description: Storefront double-submit CSRF cookie.
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Storefront CSRF header matching `csrfToken` cookie.
+    adminSessionCookie:
+      type: apiKey
+      in: cookie
+      name: admin_session
+      description: Admin httpOnly session cookie (43-character base64url token).
+    adminCsrfCookie:
+      type: apiKey
+      in: cookie
+      name: admin_csrf
+      description: Admin httpOnly CSRF cookie issued by `GET /api/admin/auth/csrf`.
+    adminCsrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Admin CSRF header matching `admin_csrf` cookie on mutating admin requests.
+
+  parameters:
+    UuidIdParam:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SessionIdParam:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ProductKeyParam:
+      name: key
+      in: path
+      required: true
+      description: Product UUID or URL slug.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    AdminPageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100000
+        default: 1
+    AdminPageSizeParam:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    AdminSearchParam:
+      name: search
+      in: query
+      schema:
+        type: string
+        maxLength: 200
+        default: ""
+    AdminSortParam:
+      name: sort
+      in: query
+      schema:
+        type: string
+        enum: [createdAt, name, price]
+        default: createdAt
+    AdminDirectionParam:
+      name: direction
+      in: query
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: desc
+    CatalogSortParam:
+      name: sort
+      in: query
+      schema:
+        type: string
+        enum: [createdAt, name]
+        default: createdAt
+    CatalogStatusParam:
+      name: status
+      in: query
+      schema:
+        type: string
+        enum: [visible, hidden, enabled, disabled, ""]
+
+  schemas:
+    StatusMessageResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          const: success
+        message:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          const: error
+        message:
+          type: string
+
+    ErrorWithDataResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          const: error
+        message:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+
+    ValidationDetailItem:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: ["string", "integer", "null"]
+        message:
+          type: string
+
+    MiddlewareValidationError:
+      type: object
+      required: [error, message, details]
+      description: Returned by `validateData` middleware on Zod validation errors.
+      properties:
+        error:
+          type: string
+          const: Invalid data
+        message:
+          type: string
+          const: Invalid data
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValidationDetailItem"
+
+    ErrorMiddlewareValidationError:
+      type: object
+      required: [status, message, details]
+      description: Returned by `errorMiddleware` and controllers catching `ZodError`.
+      properties:
+        status:
+          type: string
+          const: error
+        message:
+          type: string
+          const: Invalid data
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValidationDetailItem"
+
+    RateLimitError:
+      type: object
+      required: [status, error, message]
+      properties:
+        status:
+          type: integer
+          const: 429
+        error:
+          type: string
+          const: Too many requests
+        message:
+          type: string
+
+    StorefrontPassword:
+      type: string
+      format: password
+      minLength: 8
+      maxLength: 255
+      pattern: "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^\\w\\s]).+$"
+
+    AdminPassword:
+      type: string
+      format: password
+      minLength: 12
+      maxLength: 255
+      pattern: "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^\\w\\s]).+$"
+
+    EmailString:
+      type: string
+      format: email
+      minLength: 1
+      maxLength: 255
+
+    ReauthPayload:
+      type: object
+      required: [password]
+      description: Step-up re-authentication payload required on sensitive/destructive admin mutations. `code` is required when the admin has MFA enabled.
+      properties:
+        password:
+          $ref: "#/components/schemas/AdminPassword"
+        code:
+          type: string
+          pattern: "^\\d{6}$"
+
+    ReauthOnlyBody:
+      type: object
+      required: [_reauth]
+      properties:
+        _reauth:
+          $ref: "#/components/schemas/ReauthPayload"
+
+    AuthTokensResponse:
+      type: object
+      required: [status, message, accessToken, refreshToken]
+      properties:
+        status:
+          type: string
+          const: success
+        message:
+          type: string
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+
+    MfaChallengeResponse:
+      type: object
+      required: [status, message, requiresMfa, tempToken]
+      properties:
+        status:
+          type: string
+          const: success
+        message:
+          type: string
+        requiresMfa:
+          type: boolean
+          const: true
+        tempToken:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+
+    CartItemInput:
+      type: object
+      required: [id, quantity, product, user]
+      properties:
+        id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 999
+        product:
+          type: object
+          required: [id]
+          properties:
+            id:
+              type: string
+              format: uuid
+        user:
+          type: object
+          required: [id]
+          properties:
+            id:
+              type: string
+              format: uuid
+
+    SlugString:
+      type: string
+      minLength: 1
+      maxLength: 255
+      pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+
+    HexColor:
+      type: string
+      minLength: 7
+      maxLength: 7
+      pattern: "^#[A-Fa-f0-9]{6}$"
+
+    MoneyString:
+      type: string
+      pattern: "^\\d{1,7}(\\.\\d{1,2}0{0,2})?$"
+      description: Decimal price string up to 1,000,000.
+
+    AdminProductRequest:
+      type: object
+      required:
+        - name
+        - description
+        - price
+        - imageId
+        - slug
+        - category
+        - quantity
+        - color
+        - visibility
+        - productInfos
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          maxLength: 6000
+        price:
+          $ref: "#/components/schemas/MoneyString"
+        imageId:
+          type: string
+          format: uuid
+        slug:
+          $ref: "#/components/schemas/SlugString"
+        category:
+          type: string
+          minLength: 1
+          maxLength: 255
+        quantity:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        color:
+          type: ["string", "null"]
+          pattern: "^#[A-Fa-f0-9]{6}$"
+        visibility:
+          type: string
+          enum: [visible, draft, hidden]
+        showOnHome:
+          type: boolean
+          default: false
+        isDiscount:
+          type: boolean
+          default: false
+        discountedPrice:
+          $ref: "#/components/schemas/MoneyString"
+        productInfos:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: object
+            required: [delivery, inStore, guaranteed]
+            properties:
+              delivery:
+                type: string
+                minLength: 1
+                maxLength: 255
+              inStore:
+                type: string
+                minLength: 1
+                maxLength: 255
+              guaranteed:
+                type: string
+                minLength: 1
+                maxLength: 255
+        galleryIds:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+        productVariants:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: true
+        options:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: true
+        productSpecifications:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: true
+        productSpecificationGroups:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: true
+
+    AdminCouponRequest:
+      type: object
+      required:
+        - code
+        - kind
+        - amount
+        - enabled
+        - expiresAt
+        - usageLimit
+        - minimumMinor
+        - _reauth
+      properties:
+        code:
+          type: string
+          pattern: "^[A-Z0-9_-]{3,50}$"
+        kind:
+          type: string
+          enum: [percentage, fixed]
+        amount:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: Must be `<= 100` when `kind` is `percentage`.
+        currency:
+          type: string
+          const: usd
+          default: usd
+        enabled:
+          type: boolean
+        expiresAt:
+          type: ["string", "null"]
+          format: date-time
+        usageLimit:
+          type: ["integer", "null"]
+          minimum: 1
+          maximum: 2147483647
+        minimumMinor:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        _reauth:
+          $ref: "#/components/schemas/ReauthPayload"
+
+    AdminListResponse:
+      type: object
+      required: [data, total, page, pageSize]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        total:
+          type: integer
+        page:
+          type: integer
+        pageSize:
+          type: integer
+
+    GenericObject:
+      type: object
+      additionalProperties: true
+
+    UploadedFileInfo:
+      type: object
+      required: [id, url, filename, size]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        filename:
+          type: string
+        size:
+          type: integer
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid, or expired authentication credentials.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Missing permission, CSRF validation failure, or step-up required.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Resource not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ValidationError:
+      description: Invalid request payload or query parameters.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: "#/components/schemas/MiddlewareValidationError"
+              - $ref: "#/components/schemas/ErrorMiddlewareValidationError"
+    RateLimited:
+      description: Rate limit exceeded.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RateLimitError"
+    AdminCredentialRateLimited:
+      description: Admin credential rate limit exceeded (`Retry-After` header set).
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: Unexpected server error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+paths:
+  # ─────────────────────────── Storefront: Auth ───────────────────────────────
+  /api/auth/register:
+    post:
+      operationId: registerCustomer
+      tags: [Authentication]
+      summary: Register a new customer account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email, password, agreeToTermsAndPrivacy]
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                email:
+                  $ref: "#/components/schemas/EmailString"
+                password:
+                  $ref: "#/components/schemas/StorefrontPassword"
+                agreeToTermsAndPrivacy:
+                  type: boolean
+                  const: true
+      responses:
+        "201":
+          description: Registered; verification email sent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: Email or username already exists.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/verify-email:
+    get:
+      operationId: verifyCustomerEmail
+      tags: [Authentication]
+      summary: Verify customer email address via token
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: Email verified.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "400":
+          description: Missing, invalid, or expired token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/resend-verification:
+    post:
+      operationId: resendCustomerVerification
+      tags: [Authentication]
+      summary: Resend email verification link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  $ref: "#/components/schemas/EmailString"
+      responses:
+        "200":
+          description: Generic success message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/login:
+    post:
+      operationId: loginCustomer
+      tags: [Authentication]
+      summary: Log in as a storefront customer
+      description: 'Returns JWT tokens or an MFA challenge (`requiresMfa: true`). May return `403` with `data.requiresVerification` or `data.requiresTermsAcceptance`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  $ref: "#/components/schemas/EmailString"
+                password:
+                  $ref: "#/components/schemas/StorefrontPassword"
+                acceptTerms:
+                  type: boolean
+      responses:
+        "200":
+          description: Tokens or MFA challenge.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AuthTokensResponse"
+                  - $ref: "#/components/schemas/MfaChallengeResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Account unverified or terms acceptance required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorWithDataResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/mfa/verify:
+    post:
+      operationId: verifyCustomerMfa
+      tags: [Authentication]
+      summary: Verify customer MFA login challenge
+      description: 'Implementation note: sets `csrfToken` cookie with `httpOnly: true`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tempToken, code]
+              properties:
+                tempToken:
+                  type: string
+                  pattern: "^[a-f0-9]{64}$"
+                code:
+                  type: string
+                  pattern: "^\\d{6}$"
+      responses:
+        "200":
+          description: MFA verified; session tokens issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/forgot-password:
+    post:
+      operationId: forgotCustomerPassword
+      tags: [Authentication]
+      summary: Request password reset email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  $ref: "#/components/schemas/EmailString"
+      responses:
+        "200":
+          description: Reset instructions sent if account exists.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/reset-password:
+    post:
+      operationId: resetCustomerPassword
+      tags: [Authentication]
+      summary: Reset password with emailed token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password, id]
+              properties:
+                token:
+                  type: string
+                password:
+                  $ref: "#/components/schemas/StorefrontPassword"
+                id:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: Password reset and new session tokens issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/refresh:
+    post:
+      operationId: refreshCustomerTokens
+      tags: [Authentication]
+      summary: Rotate customer refresh token
+      security:
+        - refreshTokenCookie: []
+          csrfCookie: []
+          csrfHeader: []
+      responses:
+        "200":
+          description: New access and refresh tokens issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/logout:
+    post:
+      operationId: logoutCustomer
+      tags: [Authentication]
+      summary: Revoke current customer session
+      description: 'Note: returns HTTP `201`.'
+      security:
+        - bearerAuth: []
+          refreshTokenCookie: []
+          csrfCookie: []
+          csrfHeader: []
+      responses:
+        "201":
+          description: Logged out successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/auth/google:
+    get:
+      operationId: customerGoogleAuthStart
+      tags: [Authentication]
+      summary: Start Google OAuth 2.0 flow
+      parameters:
+        - name: terms
+          in: query
+          schema:
+            type: string
+            enum: [accepted]
+      responses:
+        "302":
+          description: Redirects to Google OAuth consent screen.
+
+  /api/auth/google/callback:
+    get:
+      operationId: customerGoogleAuthCallback
+      tags: [Authentication]
+      summary: Google OAuth 2.0 callback handler
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirects to storefront with exchange code or error parameter.
+
+  /api/auth/google/exchange:
+    post:
+      operationId: customerGoogleAuthExchange
+      tags: [Authentication]
+      summary: Exchange Google OAuth code for tokens or MFA challenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+      responses:
+        "200":
+          description: Session tokens or MFA challenge.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AuthTokensResponse"
+                  - $ref: "#/components/schemas/MfaChallengeResponse"
+        "400":
+          description: Missing or invalid code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  # ─────────────────────────── Storefront: Users ──────────────────────────────
+  /api/users/me:
+    get:
+      operationId: getCustomerProfile
+      tags: [Users]
+      summary: Get authenticated customer profile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Customer profile with decrypted email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/users/me/accept-terms:
+    post:
+      operationId: acceptCustomerTerms
+      tags: [Users]
+      summary: Accept current Terms & Privacy Policy versions
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [acceptTerms]
+              properties:
+                acceptTerms:
+                  type: boolean
+                  const: true
+      responses:
+        "200":
+          description: Terms accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  message:
+                    type: string
+                  termsVersion:
+                    type: string
+                  privacyVersion:
+                    type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/users/me/export:
+    get:
+      operationId: exportCustomerData
+      tags: [Users]
+      summary: Export authenticated customer GDPR data
+      description: 'Returns `exportedAt`, `note`, `account`, `sessions`, `loginAttempts`, `cart`, `wishlist`, `orders`, `reviews`, `couponRedemptions`, and `uploadedFiles` (`Cache-Control: no-store`).'
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: GDPR customer data export JSON.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/users/me/deletion-code:
+    post:
+      operationId: sendCustomerDeletionCode
+      tags: [Users]
+      summary: Send account deletion confirmation code by email
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      responses:
+        "200":
+          description: Deletion code sent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/users:
+    put:
+      operationId: updateCustomerProfile
+      tags: [Users]
+      summary: Update customer username and/or email
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                email:
+                  $ref: "#/components/schemas/EmailString"
+                currentPassword:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+      responses:
+        "200":
+          description: Profile updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Conflict (email or username already taken).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/users/change-password:
+    post:
+      operationId: changeCustomerPassword
+      tags: [Users]
+      summary: Change customer password
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  $ref: "#/components/schemas/StorefrontPassword"
+                newPassword:
+                  $ref: "#/components/schemas/StorefrontPassword"
+      responses:
+        "200":
+          description: Password changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/users/{id}:
+    delete:
+      operationId: deleteCustomerAccount
+      tags: [Users]
+      summary: Delete (GDPR anonymize/erase) customer account
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                password:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                code:
+                  type: string
+                  pattern: "^\\d{6}$"
+      responses:
+        "200":
+          description: Account deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/users/set-password:
+    post:
+      operationId: setCustomerPassword
+      tags: [Users]
+      summary: Set initial password for a Google OAuth customer account
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newPassword]
+              properties:
+                newPassword:
+                  $ref: "#/components/schemas/StorefrontPassword"
+      responses:
+        "200":
+          description: Password set.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusMessageResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ─────────────────────────── Storefront: Products ───────────────────────────
+  /api/products/search:
+    get:
+      operationId: searchProducts
+      tags: [Products]
+      summary: Search products with filtering, facets, sorting, and pagination
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100000
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: search
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+            default: ""
+        - name: category
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+        - name: color
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+        - name: rating
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 5
+        - name: minPrice
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: maxPrice
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [createdAt, name, price, finalPrice, quantity, averageRating]
+            default: createdAt
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: options
+          in: query
+          description: JSON-encoded map of option titles to string arrays (max 4000 chars).
+          schema:
+            type: string
+            maxLength: 4000
+      responses:
+        "200":
+          description: Paginated search results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, total, page, pageSize, totalPages]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GenericObject"
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  pageSize:
+                    type: integer
+                  totalPages:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/products/facets:
+    get:
+      operationId: getProductFacets
+      tags: [Products]
+      summary: Get min/max price facets for current product search parameters
+      responses:
+        "200":
+          description: Price facet bounds.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [minPrice, maxPrice]
+                properties:
+                  minPrice:
+                    type: number
+                  maxPrice:
+                    type: number
+
+  /api/products/filter-options:
+    get:
+      operationId: getProductFilterOptions
+      tags: [Products]
+      summary: Get distinct colors and option filters
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+      responses:
+        "200":
+          description: Available colors and option filters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [colors, options]
+                properties:
+                  colors:
+                    type: array
+                    items:
+                      type: string
+                  options:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        title:
+                          type: string
+                        values:
+                          type: array
+                          items:
+                            type: string
+
+  /api/products/categories:
+    get:
+      operationId: listProductCategories
+      tags: [Products]
+      summary: List all storefront categories
+      responses:
+        "200":
+          description: Array of categories.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+
+  /api/products/by-key/{key}:
+    get:
+      operationId: getProductByKey
+      tags: [Products]
+      summary: Get product details by UUID or slug
+      parameters:
+        - $ref: "#/components/parameters/ProductKeyParam"
+      responses:
+        "200":
+          description: Product with full relations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/products:
+    get:
+      operationId: listProducts
+      tags: [Products]
+      summary: List products using generic query parser (`populate`, `filters`, `sort`, `pagination`)
+      responses:
+        "200":
+          description: Array of products.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+
+  /api/products/price-range:
+    get:
+      operationId: getProductPriceRange
+      tags: [Products]
+      summary: Get global min/max price range for filtered products
+      responses:
+        "200":
+          description: Price range bounds.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [minPrice, maxPrice]
+                properties:
+                  minPrice:
+                    type: number
+                  maxPrice:
+                    type: number
+
+  /api/products/filtered:
+    get:
+      operationId: listFilteredProducts
+      tags: [Products]
+      summary: List filtered products with count and total pages
+      responses:
+        "200":
+          description: Filtered products envelope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, productsCount, totalPages]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GenericObject"
+                  productsCount:
+                    type: integer
+                  totalPages:
+                    type: integer
+
+  /api/products/count:
+    get:
+      operationId: countProducts
+      tags: [Products]
+      summary: Get total visible product count
+      responses:
+        "200":
+          description: Product count wrapper.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        count:
+                          type: integer
+
+  # ─────────────────────────── Storefront: Cart ───────────────────────────────
+  /api/carts:
+    get:
+      operationId: listCartItems
+      tags: [Cart]
+      summary: List authenticated customer cart items
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Array of cart items.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: addCartItem
+      tags: [Cart]
+      summary: Add item to shopping cart
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, quantity]
+              properties:
+                productId:
+                  type: string
+                  format: uuid
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 999
+      responses:
+        "201":
+          description: Created cart item ID array.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/carts/{id}:
+    get:
+      operationId: getCartItem
+      tags: [Cart]
+      summary: Get a single cart item by ID
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Cart item object.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: updateCartItem
+      tags: [Cart]
+      summary: Update cart item quantity
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [quantity]
+              properties:
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 999
+      responses:
+        "200":
+          description: Updated cart item ID array.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    delete:
+      operationId: deleteCartItem
+      tags: [Cart]
+      summary: Remove an item from the cart
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Returns boolean `true`.
+          content:
+            application/json:
+              schema:
+                type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ─────────────────────────── Storefront: Orders ─────────────────────────────
+  /api/orders/history:
+    get:
+      operationId: getOrderHistory
+      tags: [Orders]
+      summary: Get paginated order history
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100000
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 8
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [Processing, Shipped, Delivered, Cancelled]
+      responses:
+        "200":
+          description: Paginated orders with coupon and product details.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, totalPages]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GenericObject"
+                  totalPages:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/orders:
+    get:
+      operationId: listOrders
+      tags: [Orders]
+      summary: List authenticated customer orders
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Array of orders.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createOrderCheckout
+      tags: [Orders]
+      summary: Create order and Stripe Checkout session (test mode)
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    $ref: "#/components/schemas/CartItemInput"
+                - type: object
+                  additionalProperties: false
+                  required: [cartItems]
+                  properties:
+                    cartItems:
+                      type: array
+                      minItems: 1
+                      maxItems: 100
+                      items:
+                        $ref: "#/components/schemas/CartItemInput"
+                    couponCode:
+                      type: string
+                      pattern: "^[A-Z0-9_-]{2,50}$"
+      responses:
+        "201":
+          description: Stripe Checkout session created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stripeSession:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      url:
+                        type: string
+                        format: uri
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/orders/confirm:
+    post:
+      operationId: confirmOrderPayment
+      tags: [Orders]
+      summary: Confirm a Stripe Checkout session
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [checkoutSession]
+              properties:
+                checkoutSession:
+                  type: string
+                  pattern: "^cs_[a-zA-Z0-9_]{1,250}$"
+      responses:
+        "200":
+          description: Payment confirmation result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  isSuccess:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/orders/cancel:
+    post:
+      operationId: cancelOrderCheckout
+      tags: [Orders]
+      summary: Cancel a pending Stripe Checkout session
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [checkoutSession]
+              properties:
+                checkoutSession:
+                  type: string
+                  pattern: "^cs_[a-zA-Z0-9_]{1,250}$"
+      responses:
+        "200":
+          description: Cancellation result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  isCancelled:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ─────────────────────────── Storefront: Reviews ────────────────────────────
+  /api/reviews:
+    get:
+      operationId: listReviews
+      tags: [Reviews]
+      summary: List reviews authored by or filtered for the authenticated customer
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Array of reviews.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createReview
+      tags: [Reviews]
+      summary: Submit a product review
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [description, rating, productId]
+              properties:
+                description:
+                  type: string
+                  minLength: 0
+                  maxLength: 10000
+                rating:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                productId:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Review created.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    productId:
+                      type: string
+                      format: uuid
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/reviews/{id}:
+    put:
+      operationId: updateReview
+      tags: [Reviews]
+      summary: Update an existing product review
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                description:
+                  type: string
+                  maxLength: 10000
+                rating:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+      responses:
+        "200":
+          description: Review updated.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    productId:
+                      type: string
+                      format: uuid
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    delete:
+      operationId: deleteReview
+      tags: [Reviews]
+      summary: Delete a product review
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Returns boolean `true`.
+          content:
+            application/json:
+              schema:
+                type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ─────────────────────────── Storefront: Uploads ────────────────────────────
+  /api/uploads:
+    post:
+      operationId: uploadCustomerFile
+      tags: [Uploads]
+      summary: Upload a single image (JPEG/PNG/WebP, converted to WebP)
+      description: 'Max size: `MAX_IMAGE_BYTES` (default 5 MiB, capped at 20 MiB). Field name: `file`.'
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, field]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                field:
+                  type: string
+                  enum: [avatar, review, file]
+                reviewId:
+                  type: string
+                  format: uuid
+                  description: Required when `field` is `"review"`.
+      responses:
+        "201":
+          description: Image processed and stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/UploadedFileInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          description: File exceeds maximum size.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/uploads/multiple:
+    post:
+      operationId: uploadCustomerFiles
+      tags: [Uploads]
+      summary: Upload 1–10 images (field name `files`)
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files, field]
+              properties:
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items:
+                    type: string
+                    format: binary
+                field:
+                  type: string
+                  enum: [avatar, review, file]
+                reviewId:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Images processed and stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UploadedFileInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          description: File exceeds maximum size.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/uploads/{id}:
+    delete:
+      operationId: deleteCustomerFile
+      tags: [Uploads]
+      summary: Delete an uploaded image
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [field]
+              properties:
+                field:
+                  type: string
+                  enum: [avatar, review, file]
+      responses:
+        "200":
+          description: File deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: success
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ─────────────────────────── Storefront: Wishlists ──────────────────────────
+  /api/wishlists:
+    get:
+      operationId: listWishlistItems
+      tags: [Wishlists]
+      summary: List authenticated customer wishlist items
+      description: 'Implementation note: `wishlists.route.ts` registers a duplicate `GET /` (`getWishlistsCount`) after `getWishlists`, so the count handler is shadowed and unreachable.'
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Array of wishlist entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: addWishlistItem
+      tags: [Wishlists]
+      summary: Add a product to wishlist
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId]
+              properties:
+                productId:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Created wishlist entry ID array.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/wishlists/{id}:
+    delete:
+      operationId: deleteWishlistItem
+      tags: [Wishlists]
+      summary: Remove a product from wishlist
+      security:
+        - bearerAuth: []
+          csrfCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Returns boolean indicating deletion.
+          content:
+            application/json:
+              schema:
+                type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ─────────────────────────── Storefront: Files ──────────────────────────────
+  /files/{filename}:
+    get:
+      operationId: getUploadedImageFile
+      tags: [Files]
+      summary: Retrieve a static processed upload file
+      description: 'Served with `Cross-Origin-Resource-Policy: cross-origin` and `X-Content-Type-Options: nosniff` (dotfiles denied, exempt from global rate limit).'
+      parameters:
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Static file bytes.
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ─────────────────────────── Admin: Auth ────────────────────────────────────
+  /api/admin/auth/csrf:
+    get:
+      operationId: getAdminCsrfToken
+      tags: [Admin Auth]
+      summary: Issue `admin_csrf` cookie and return CSRF token
+      responses:
+        "200":
+          description: CSRF token issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [csrfToken]
+                properties:
+                  csrfToken:
+                    type: string
+
+  /api/admin/auth/login:
+    post:
+      operationId: loginAdmin
+      tags: [Admin Auth]
+      summary: Log in as an administrator
+      security:
+        - adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  $ref: "#/components/schemas/EmailString"
+                password:
+                  $ref: "#/components/schemas/AdminPassword"
+      responses:
+        "200":
+          description: Login accepted (`mfaRequired` indicates whether `/verify-mfa` is needed).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mfaRequired]
+                properties:
+                  mfaRequired:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/AdminCredentialRateLimited"
+
+  /api/admin/auth/verify-mfa:
+    post:
+      operationId: verifyAdminMfa
+      tags: [Admin Auth]
+      summary: Complete admin login with 6-digit TOTP code (uses `admin_mfa` cookie)
+      security:
+        - adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  pattern: "^\\d{6}$"
+      responses:
+        "200":
+          description: MFA verified; `admin_session` cookie issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mfaRequired:
+                    type: boolean
+                    const: false
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/AdminCredentialRateLimited"
+
+  /api/admin/auth/me:
+    get:
+      operationId: getAdminProfile
+      tags: [Admin Auth]
+      summary: Get authenticated admin profile and RBAC permissions
+      security:
+        - adminSessionCookie: []
+      responses:
+        "200":
+          description: Admin profile.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: success
+                  id:
+                    type: string
+                    format: uuid
+                  email:
+                    type: string
+                    format: email
+                  fullName:
+                    type: string
+                  role:
+                    type: string
+                    enum: [super_admin, admin, manager, support]
+                  mfaEnabled:
+                    type: boolean
+                  permissions:
+                    type: array
+                    items:
+                      type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/admin/auth/logout:
+    post:
+      operationId: logoutAdmin
+      tags: [Admin Auth]
+      summary: End current admin session
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      responses:
+        "200":
+          description: Session ended.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/admin/auth/logout-all:
+    post:
+      operationId: logoutAllAdminSessions
+      tags: [Admin Auth]
+      summary: Revoke all sessions for the current admin
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      responses:
+        "200":
+          description: All sessions revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/admin/auth/sessions:
+    get:
+      operationId: listCurrentAdminSessions
+      tags: [Admin Auth]
+      summary: List active sessions for the current admin
+      security:
+        - adminSessionCookie: []
+      responses:
+        "200":
+          description: Array of admin sessions with `current` flag.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/admin/auth/sessions/{sessionId}:
+    delete:
+      operationId: revokeOwnAdminSession
+      tags: [Admin Auth]
+      summary: Revoke a specific session belonging to the current admin
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/SessionIdParam"
+      responses:
+        "200":
+          description: Session revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/admin/auth/security-events:
+    get:
+      operationId: listAdminSecurityEvents
+      tags: [Admin Auth]
+      summary: List last 50 security events for the current admin
+      security:
+        - adminSessionCookie: []
+      responses:
+        "200":
+          description: Array of security audit entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/admin/auth/mfa/setup:
+    post:
+      operationId: setupAdminMfa
+      tags: [Admin Auth]
+      summary: Initiate admin TOTP MFA setup (requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "200":
+          description: Returns `otpauth://` URI.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uri]
+                properties:
+                  uri:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/admin/auth/mfa/confirm:
+    post:
+      operationId: confirmAdminMfa
+      tags: [Admin Auth]
+      summary: Confirm and enable admin TOTP MFA (requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, _reauth]
+              properties:
+                code:
+                  type: string
+                  pattern: "^\\d{6}$"
+                _reauth:
+                  $ref: "#/components/schemas/ReauthPayload"
+      responses:
+        "200":
+          description: MFA confirmed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/admin/auth/mfa/disable:
+    post:
+      operationId: disableAdminMfa
+      tags: [Admin Auth]
+      summary: Disable admin TOTP MFA (requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "200":
+          description: MFA disabled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/admin/auth/password:
+    post:
+      operationId: changeAdminPassword
+      tags: [Admin Auth]
+      summary: Change current admin password (requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, _reauth]
+              properties:
+                password:
+                  $ref: "#/components/schemas/AdminPassword"
+                _reauth:
+                  $ref: "#/components/schemas/ReauthPayload"
+      responses:
+        "200":
+          description: Password updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ─────────────────────────── Admin: Audit & AI ──────────────────────────────
+  /api/admin/audit-logs:
+    get:
+      operationId: listAdminAuditLogs
+      tags: [Admin Audit Logs]
+      summary: List administrative audit logs (`settings.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+      responses:
+        "200":
+          description: Array of audit logs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/admin/ai/autofill-product:
+    post:
+      operationId: adminAutofillProduct
+      tags: [Admin AI]
+      summary: Autofill product metadata via Gemini (`products.create` or `products.update`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                category:
+                  type: string
+                  maxLength: 255
+                specifications:
+                  type: object
+                  additionalProperties:
+                    type: string
+                description:
+                  type: string
+                  maxLength: 6000
+                additionalInformation:
+                  type: string
+                  maxLength: 12000
+                existingDetails:
+                  $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: 'Suggested product fields (`Cache-Control: no-store`).'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/admin/ai/generate-description:
+    post:
+      operationId: adminGenerateProductDescription
+      tags: [Admin AI]
+      summary: Generate product description via Gemini (`products.create` or `products.update`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                brand:
+                  type: string
+                  maxLength: 255
+                category:
+                  type: string
+                  maxLength: 255
+                specifications:
+                  type: object
+                  additionalProperties:
+                    type: string
+                currentDescription:
+                  type: string
+                  maxLength: 6000
+      responses:
+        "200":
+          description: 'Generated description text (`Cache-Control: no-store`).'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [description]
+                properties:
+                  description:
+                    type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  # ─────────────────────────── Admin: Dashboard & Settings ────────────────────
+  /api/admin/dashboard:
+    get:
+      operationId: getAdminDashboard
+      tags: [Admin Dashboard & Settings]
+      summary: Get dashboard metrics (`orders.read` AND `products.read` AND `users.read`)
+      security:
+        - adminSessionCookie: []
+      responses:
+        "200":
+          description: Aggregated dashboard metrics.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/admin/settings:
+    get:
+      operationId: getAdminSettings
+      tags: [Admin Dashboard & Settings]
+      summary: Read store settings (`settings.read`)
+      security:
+        - adminSessionCookie: []
+      responses:
+        "200":
+          description: Store settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storeName, lowStockThreshold]
+                properties:
+                  storeName:
+                    type: string
+                  lowStockThreshold:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: updateAdminSettings
+      tags: [Admin Dashboard & Settings]
+      summary: Update store settings (`settings.update`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [storeName, lowStockThreshold, _reauth]
+              properties:
+                storeName:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                lowStockThreshold:
+                  type: integer
+                  minimum: 0
+                  maximum: 10000
+                _reauth:
+                  $ref: "#/components/schemas/ReauthPayload"
+      responses:
+        "200":
+          description: Updated settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storeName, lowStockThreshold]
+                properties:
+                  storeName:
+                    type: string
+                  lowStockThreshold:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ─────────────────────────── Admin: Products & Images ───────────────────────
+  /api/admin/product-categories:
+    get:
+      operationId: adminListProductCategories
+      tags: [Admin Products & Images]
+      summary: List categories for product editor (`products.read`/`create`/`update`)
+      security:
+        - adminSessionCookie: []
+      responses:
+        "200":
+          description: Array of categories.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+
+  /api/admin/images:
+    get:
+      operationId: adminListImages
+      tags: [Admin Products & Images]
+      summary: List product images (`products.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - name: productId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Array of product images.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+    post:
+      operationId: adminUploadImage
+      tags: [Admin Products & Images]
+      summary: Upload a product image (`products.create` or `products.update`)
+      description: 'Field name: `image` (JPEG/PNG/WebP, converted to WebP via Sharp, default max 5 MiB).'
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: Image uploaded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  fileUrl:
+                    type: string
+                  filename:
+                    type: string
+
+  /api/admin/images/{id}:
+    delete:
+      operationId: adminDeleteImage
+      tags: [Admin Products & Images]
+      summary: Delete a product image (`products.delete`, requires step-up)
+      description: 'Note: returns HTTP `201`.'
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "201":
+          description: Image deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+
+  /api/admin/products:
+    get:
+      operationId: adminListProducts
+      tags: [Admin Products & Images]
+      summary: List products (`products.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/AdminPageParam"
+        - $ref: "#/components/parameters/AdminPageSizeParam"
+        - $ref: "#/components/parameters/AdminSearchParam"
+        - name: status
+          in: query
+          schema:
+            type: string
+            maxLength: 40
+        - $ref: "#/components/parameters/AdminSortParam"
+        - $ref: "#/components/parameters/AdminDirectionParam"
+      responses:
+        "200":
+          description: Paginated product list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminListResponse"
+    post:
+      operationId: adminCreateProduct
+      tags: [Admin Products & Images]
+      summary: Create a product (`products.create`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminProductRequest"
+      responses:
+        "201":
+          description: Product created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  success:
+                    type: boolean
+                    const: true
+
+  /api/admin/products/{id}:
+    get:
+      operationId: adminGetProduct
+      tags: [Admin Products & Images]
+      summary: Get product details (`products.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Product detail object.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: adminUpdateProduct
+      tags: [Admin Products & Images]
+      summary: Update a product (`products.update`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminProductRequest"
+      responses:
+        "200":
+          description: Product updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      operationId: adminDeleteProduct
+      tags: [Admin Products & Images]
+      summary: Delete a product (`products.delete`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "200":
+          description: Product deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  # ─────────────────────────── Admin: Catalog ─────────────────────────────────
+  /api/admin/categories:
+    get:
+      operationId: adminListCategories
+      tags: [Admin Catalog]
+      summary: List categories (`categories.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/AdminPageParam"
+        - $ref: "#/components/parameters/AdminPageSizeParam"
+        - $ref: "#/components/parameters/AdminSearchParam"
+        - $ref: "#/components/parameters/CatalogStatusParam"
+        - $ref: "#/components/parameters/CatalogSortParam"
+        - $ref: "#/components/parameters/AdminDirectionParam"
+      responses:
+        "200":
+          description: Paginated categories.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminListResponse"
+    post:
+      operationId: adminCreateCategory
+      tags: [Admin Catalog]
+      summary: Create a category (`categories.create`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                slug:
+                  $ref: "#/components/schemas/SlugString"
+                description:
+                  type: string
+                  maxLength: 6000
+                  default: ""
+      responses:
+        "201":
+          description: Category created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+
+  /api/admin/categories/{id}:
+    get:
+      operationId: adminGetCategory
+      tags: [Admin Catalog]
+      summary: Get category by ID (`categories.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Category record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    patch:
+      operationId: adminUpdateCategory
+      tags: [Admin Catalog]
+      summary: Update category (`categories.update`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                slug:
+                  $ref: "#/components/schemas/SlugString"
+                description:
+                  type: string
+                  maxLength: 6000
+                  default: ""
+      responses:
+        "200":
+          description: Category updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      operationId: adminDeleteCategory
+      tags: [Admin Catalog]
+      summary: Delete category (`categories.delete`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "200":
+          description: Category deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/admin/reviews:
+    get:
+      operationId: adminListReviews
+      tags: [Admin Catalog]
+      summary: List customer reviews (`reviews.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/AdminPageParam"
+        - $ref: "#/components/parameters/AdminPageSizeParam"
+        - $ref: "#/components/parameters/AdminSearchParam"
+        - $ref: "#/components/parameters/CatalogStatusParam"
+        - $ref: "#/components/parameters/CatalogSortParam"
+        - $ref: "#/components/parameters/AdminDirectionParam"
+      responses:
+        "200":
+          description: Paginated reviews.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminListResponse"
+
+  /api/admin/reviews/{id}:
+    get:
+      operationId: adminGetReview
+      tags: [Admin Catalog]
+      summary: Get review by ID (`reviews.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Review detail.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    patch:
+      operationId: adminModerateReview
+      tags: [Admin Catalog]
+      summary: Toggle review visibility (`reviews.update`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visible]
+              properties:
+                visible:
+                  type: boolean
+      responses:
+        "200":
+          description: Review visibility updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      operationId: adminDeleteReview
+      tags: [Admin Catalog]
+      summary: Delete a review (`reviews.delete`, requires step-up)
+      description: 'Implementation note: `adminCatalog.service.ts` currently runs `reviewModerationSchema.parse(body)` on delete as well, so `{ visible, _reauth }` is expected by the current implementation.'
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visible, _reauth]
+              properties:
+                visible:
+                  type: boolean
+                _reauth:
+                  $ref: "#/components/schemas/ReauthPayload"
+      responses:
+        "200":
+          description: Review deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/admin/coupons:
+    get:
+      operationId: adminListCoupons
+      tags: [Admin Catalog]
+      summary: List discount coupons (`coupons.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/AdminPageParam"
+        - $ref: "#/components/parameters/AdminPageSizeParam"
+        - $ref: "#/components/parameters/AdminSearchParam"
+        - $ref: "#/components/parameters/CatalogStatusParam"
+        - $ref: "#/components/parameters/CatalogSortParam"
+        - $ref: "#/components/parameters/AdminDirectionParam"
+      responses:
+        "200":
+          description: Paginated coupons.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminListResponse"
+    post:
+      operationId: adminCreateCoupon
+      tags: [Admin Catalog]
+      summary: Create a discount coupon (`coupons.create`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminCouponRequest"
+      responses:
+        "201":
+          description: Coupon created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+
+  /api/admin/coupons/{id}:
+    get:
+      operationId: adminGetCoupon
+      tags: [Admin Catalog]
+      summary: Get coupon by ID (`coupons.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Coupon detail.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    patch:
+      operationId: adminUpdateCoupon
+      tags: [Admin Catalog]
+      summary: Update a discount coupon (`coupons.update`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminCouponRequest"
+      responses:
+        "200":
+          description: Coupon updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      operationId: adminDeleteCoupon
+      tags: [Admin Catalog]
+      summary: Delete a discount coupon (`coupons.delete`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "200":
+          description: Coupon deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  # ─────────────────────────── Admin: Orders ──────────────────────────────────
+  /api/admin/orders:
+    get:
+      operationId: adminListOrders
+      tags: [Admin Orders]
+      summary: List orders (`orders.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/AdminPageParam"
+        - $ref: "#/components/parameters/AdminPageSizeParam"
+        - $ref: "#/components/parameters/AdminSearchParam"
+        - name: status
+          in: query
+          schema:
+            type: string
+            maxLength: 40
+        - $ref: "#/components/parameters/AdminSortParam"
+        - $ref: "#/components/parameters/AdminDirectionParam"
+      responses:
+        "200":
+          description: Paginated orders.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminListResponse"
+
+  /api/admin/orders/{id}:
+    get:
+      operationId: adminGetOrder
+      tags: [Admin Orders]
+      summary: Get order details (`orders.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Order detail.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    patch:
+      operationId: adminUpdateOrderStatus
+      tags: [Admin Orders]
+      summary: Update order delivery status (`orders.update`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deliveryStatus]
+              properties:
+                deliveryStatus:
+                  type: string
+                  enum: [Delivered, Shipped, Processing, Cancelled]
+      responses:
+        "200":
+          description: Order updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  # ─────────────────────────── Admin: Users & Admins ──────────────────────────
+  /api/admin/users:
+    get:
+      operationId: adminListUsers
+      tags: [Admin Users & Admins]
+      summary: List storefront users (`users.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/AdminPageParam"
+        - $ref: "#/components/parameters/AdminPageSizeParam"
+        - $ref: "#/components/parameters/AdminSearchParam"
+        - name: status
+          in: query
+          schema:
+            type: string
+            maxLength: 40
+        - $ref: "#/components/parameters/AdminSortParam"
+        - $ref: "#/components/parameters/AdminDirectionParam"
+      responses:
+        "200":
+          description: Paginated customer list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminListResponse"
+
+  /api/admin/users/{id}:
+    get:
+      operationId: adminGetUser
+      tags: [Admin Users & Admins]
+      summary: Get customer detail (`users.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Customer detail.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    patch:
+      operationId: adminToggleUserBlocked
+      tags: [Admin Users & Admins]
+      summary: Block or unblock a customer (`users.update`)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocked]
+              properties:
+                blocked:
+                  type: boolean
+      responses:
+        "200":
+          description: Customer block flag updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      operationId: adminDeleteUser
+      tags: [Admin Users & Admins]
+      summary: Delete/anonymize a customer account (`users.delete`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "200":
+          description: Customer deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/admin/admins:
+    get:
+      operationId: adminListAdmins
+      tags: [Admin Users & Admins]
+      summary: List administrator accounts (`admins.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/AdminPageParam"
+        - $ref: "#/components/parameters/AdminPageSizeParam"
+        - $ref: "#/components/parameters/AdminSearchParam"
+        - name: status
+          in: query
+          schema:
+            type: string
+            maxLength: 40
+        - $ref: "#/components/parameters/AdminSortParam"
+        - $ref: "#/components/parameters/AdminDirectionParam"
+      responses:
+        "200":
+          description: Paginated admin list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminListResponse"
+    post:
+      operationId: adminCreateAdmin
+      tags: [Admin Users & Admins]
+      summary: Create an administrator account (`admins.manage`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, fullName, password, role, permissions, _reauth]
+              properties:
+                email:
+                  $ref: "#/components/schemas/EmailString"
+                fullName:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                password:
+                  $ref: "#/components/schemas/AdminPassword"
+                role:
+                  type: string
+                  enum: [admin, manager, support]
+                permissions:
+                  type: array
+                  maxItems: 26
+                  uniqueItems: true
+                  items:
+                    type: string
+                _reauth:
+                  $ref: "#/components/schemas/ReauthPayload"
+      responses:
+        "201":
+          description: Admin account created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  success:
+                    type: boolean
+                    const: true
+
+  /api/admin/admins/{id}:
+    get:
+      operationId: adminGetAdmin
+      tags: [Admin Users & Admins]
+      summary: Get administrator account details (`admins.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Admin account details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    patch:
+      operationId: adminUpdateAdmin
+      tags: [Admin Users & Admins]
+      summary: Update administrator role/permissions/active flag (`admins.manage`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, role, permissions, isActive, _reauth]
+              properties:
+                fullName:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                role:
+                  type: string
+                  enum: [admin, manager, support]
+                permissions:
+                  type: array
+                  maxItems: 26
+                  uniqueItems: true
+                  items:
+                    type: string
+                isActive:
+                  type: boolean
+                _reauth:
+                  $ref: "#/components/schemas/ReauthPayload"
+      responses:
+        "200":
+          description: Admin account updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      operationId: adminDeleteAdmin
+      tags: [Admin Users & Admins]
+      summary: Delete an administrator account (`admins.manage`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "200":
+          description: Admin account deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/admin/admins/{id}/sessions:
+    get:
+      operationId: adminListTargetAdminSessions
+      tags: [Admin Users & Admins]
+      summary: List active sessions for a specific admin (`admins.read`)
+      security:
+        - adminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+      responses:
+        "200":
+          description: Array of sessions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GenericObject"
+
+  /api/admin/admins/{id}/sessions/{sessionId}:
+    delete:
+      operationId: adminRevokeTargetAdminSession
+      tags: [Admin Users & Admins]
+      summary: Revoke a specific admin's session (`admins.manage`, requires step-up)
+      security:
+        - adminSessionCookie: []
+          adminCsrfCookie: []
+          adminCsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/UuidIdParam"
+        - $ref: "#/components/parameters/SessionIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthOnlyBody"
+      responses:
+        "200":
+          description: Session revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true

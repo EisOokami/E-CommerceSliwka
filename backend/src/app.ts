@@ -2,6 +2,7 @@ import { startCheckoutReconciliation } from "./jobs/checkoutReconciliation.js";
 import { startFileCleanup } from "./jobs/fileCleanup.js";
 import { createAdminRouter } from "./routes/admin.route.js";
 import { validateAdminConfig } from "./config/admin.js";
+import { validateEmailEncryptionConfig } from "./config/emailEncryption.js";
 import { startAdminSessionCleanup } from "./jobs/adminSessionCleanup.js";
 import { startRetentionCleanup } from "./jobs/retentionCleanup.js";
 import { validateStripeConfig } from "./config/stripe.js";
@@ -26,6 +27,7 @@ import reviewsRoutes from "./routes/reviews.route.js";
 import usersRoutes from "./routes/users.route.js";
 import wishlistsRoutes from "./routes/wishlists.route.js";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { pinoHttp } from "pino-http";
 import { logger, httpLoggingOptions } from "./utils/logger.js";
 import { bffClientIp } from "./middlewares/clientIp.middleware.js";
@@ -33,10 +35,12 @@ import {
     rateLimitAudit,
     securityAudit,
 } from "./middlewares/securityAudit.middleware.js";
+import { registerSwaggerDocs } from "./docs/swagger.js";
 
 dotenv.config({ quiet: true });
 
 validateAdminConfig();
+validateEmailEncryptionConfig();
 validateStripeConfig();
 legalVersions();
 
@@ -126,41 +130,52 @@ app.use(
     ),
 );
 
+registerSwaggerDocs(app);
+
 app.use(errorMiddleware);
 
-const server = app.listen(port, () => {
-    logger.info({ event: "app.started", port }, "Server listening");
-});
+export { app };
 
-const stopCleanup = startAdminSessionCleanup();
-const stopFileCleanup = startFileCleanup();
-const stopCheckouts = startCheckoutReconciliation();
-const stopRetention = startRetentionCleanup();
+const isDirectEntry =
+    process.env.VITEST !== "true" &&
+    process.argv[1] !== undefined &&
+    import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
-let stopping = false;
-
-function shutdown() {
-    if (stopping) {
-        return;
-    }
-
-    stopping = true;
-
-    server.close(async () => {
-        try {
-            await Promise.all([
-                stopCleanup(),
-                stopFileCleanup(),
-                stopCheckouts(),
-                stopRetention(),
-            ]);
-        } finally {
-            await pool.end();
-        }
+if (isDirectEntry) {
+    const server = app.listen(port, () => {
+        logger.info({ event: "app.started", port }, "Server listening");
     });
 
-    setTimeout(() => server.closeAllConnections(), 10000).unref();
-}
+    const stopCleanup = startAdminSessionCleanup();
+    const stopFileCleanup = startFileCleanup();
+    const stopCheckouts = startCheckoutReconciliation();
+    const stopRetention = startRetentionCleanup();
 
-process.once("SIGTERM", shutdown);
-process.once("SIGINT", shutdown);
+    let stopping = false;
+
+    const shutdown = () => {
+        if (stopping) {
+            return;
+        }
+
+        stopping = true;
+
+        server.close(async () => {
+            try {
+                await Promise.all([
+                    stopCleanup(),
+                    stopFileCleanup(),
+                    stopCheckouts(),
+                    stopRetention(),
+                ]);
+            } finally {
+                await pool.end();
+            }
+        });
+
+        setTimeout(() => server.closeAllConnections(), 10000).unref();
+    };
+
+    process.once("SIGTERM", shutdown);
+    process.once("SIGINT", shutdown);
+}
