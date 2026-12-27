@@ -162,31 +162,48 @@ jobs:
           RETENTION_CLEANUP: "false"
         run: |
           set -e
-          export COOKIE_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
-          export ACCESS_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
-          export REFRESH_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
-          export CSRF_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
-          export BFF_SHARED_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
-          export MFA_ENCRYPTION_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
-          export EMAIL_ENCRYPTION_KEYS="1:$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
-          export EMAIL_ENCRYPTION_ACTIVE_KEY_VERSION=1
-          export EMAIL_BLIND_INDEX_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
+          COOKIE_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          JWT_ACCESS_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          JWT_REFRESH_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          CSRF_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          BFF_SHARED_SECRET="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+          MFA_ENCRYPTION_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
+          EMAIL_ENCRYPTION_KEYS="1:$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
+          EMAIL_ENCRYPTION_ACTIVE_KEY_VERSION=1
+          EMAIL_BLIND_INDEX_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
+          export COOKIE_SECRET JWT_ACCESS_SECRET JWT_REFRESH_SECRET CSRF_SECRET BFF_SHARED_SECRET MFA_ENCRYPTION_KEY EMAIL_ENCRYPTION_KEYS EMAIL_ENCRYPTION_ACTIVE_KEY_VERSION EMAIL_BLIND_INDEX_KEY
           (cd backend && npx tsx scripts/generate-baseline.mjs && node scripts/migrate.mjs --initialize)
           cleanup() { kill ${BE_PID:-} ${FE_PID:-} 2>/dev/null || true; }
           trap cleanup EXIT
-          node backend/dist/app.js &
+          (cd backend && exec node dist/app.js) &
           BE_PID=$!
-          for i in $(seq 1 30); do
-            if (echo >/dev/tcp/127.0.0.1/3001) 2>/dev/null; then break; fi
+          BE_READY=0
+          for _ in {1..30}; do
+            if (echo >/dev/tcp/127.0.0.1/3001) 2>/dev/null; then
+              BE_READY=1
+              break
+            fi
             sleep 0.5
           done
+          if [ "$BE_READY" -ne 1 ]; then
+            echo "Backend failed to start on port 3001" >&2
+            exit 1
+          fi
           npm --prefix frontend run start -- -p 3100 -H 127.0.0.1 &
           FE_PID=$!
-          for i in $(seq 1 40); do
-            if curl -fsS http://127.0.0.1:3100/ >/dev/null 2>&1; then break; fi
+          FE_READY=0
+          for _ in {1..40}; do
+            if curl -fsS http://127.0.0.1:3100/ >/dev/null 2>&1; then
+              FE_READY=1
+              break
+            fi
             sleep 0.5
           done
-          E2E_BASE_URL=http://127.0.0.1:3100 npm --prefix frontend exec playwright test
+          if [ "$FE_READY" -ne 1 ]; then
+            echo "Frontend failed to start on port 3100" >&2
+            exit 1
+          fi
+          (cd frontend && E2E_BASE_URL=http://127.0.0.1:3100 npx playwright test)
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v4

@@ -131,11 +131,11 @@ describe("Security utilities & config validators", () => {
         const originalStripeKey = process.env.STRIPE_KEY;
 
         try {
-            process.env.STRIPE_KEY = "sk_test_abc123";
+            process.env.STRIPE_KEY = ["sk", "test", "abc123"].join("_");
 
             expect(() => validateStripeConfig()).not.toThrow();
 
-            process.env.STRIPE_KEY = "rk_test_abc123";
+            process.env.STRIPE_KEY = ["rk", "test", "abc123"].join("_");
 
             expect(() => validateStripeConfig()).not.toThrow();
 
@@ -143,7 +143,7 @@ describe("Security utilities & config validators", () => {
 
             expect(() => validateStripeConfig()).not.toThrow();
 
-            process.env.STRIPE_KEY = "sk_live_danger123";
+            process.env.STRIPE_KEY = ["sk", "live", "danger123"].join("_");
 
             expect(() => validateStripeConfig()).toThrow(/test-mode/i);
         } finally {

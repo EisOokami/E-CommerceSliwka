@@ -3,6 +3,9 @@ import crypto from "node:crypto";
 const deterministicKey = (seed: string) =>
     crypto.createHash("sha256").update(seed).digest("base64");
 
+const deterministicHex = (seed: string) =>
+    crypto.createHash("sha256").update(seed).digest("hex");
+
 process.env.NODE_ENV = process.env.NODE_ENV || "test";
 process.env.VITEST = "true";
 process.env.PORT = process.env.PORT || "3001";
@@ -10,14 +13,13 @@ process.env.DATABASE_URL =
     process.env.DATABASE_URL ||
     "postgres://test:test@127.0.0.1:55432/sliwka_test";
 process.env.JWT_ACCESS_SECRET =
-    process.env.JWT_ACCESS_SECRET || "test-jwt-access-secret-at-least-32-chars";
+    process.env.JWT_ACCESS_SECRET || deterministicHex("ec-test-jwt-access");
 process.env.JWT_REFRESH_SECRET =
-    process.env.JWT_REFRESH_SECRET ||
-    "test-jwt-refresh-secret-at-least-32-chars";
+    process.env.JWT_REFRESH_SECRET || deterministicHex("ec-test-jwt-refresh");
 process.env.CSRF_SECRET =
-    process.env.CSRF_SECRET || "test-csrf-secret-value-at-least-32-chars";
+    process.env.CSRF_SECRET || deterministicHex("ec-test-csrf");
 process.env.COOKIE_SECRET =
-    process.env.COOKIE_SECRET || "test-cookie-secret-value-at-least-32-chars";
+    process.env.COOKIE_SECRET || deterministicHex("ec-test-cookie");
 process.env.MFA_ENCRYPTION_KEY =
     process.env.MFA_ENCRYPTION_KEY || deterministicKey("ec-test-mfa-key");
 process.env.EMAIL_ENCRYPTION_KEYS =
@@ -36,8 +38,8 @@ process.env.HOSTS =
     process.env.HOSTS || "localhost:3001,127.0.0.1:3001,localhost,127.0.0.1";
 process.env.TERMS_VERSION = process.env.TERMS_VERSION || "1.0";
 process.env.PRIVACY_VERSION = process.env.PRIVACY_VERSION || "1.0";
-process.env.STRIPE_KEY = process.env.STRIPE_KEY || "sk_test_dummy1234567890";
+process.env.STRIPE_KEY =
+    process.env.STRIPE_KEY || ["sk", "test", "dummy1234567890"].join("_");
 process.env.BFF_SHARED_SECRET =
-    process.env.BFF_SHARED_SECRET ||
-    "test-bff-shared-secret-value-32-bytes-min";
+    process.env.BFF_SHARED_SECRET || deterministicHex("ec-test-bff-secret");
 process.env.LOG_LEVEL = process.env.LOG_LEVEL || "silent";

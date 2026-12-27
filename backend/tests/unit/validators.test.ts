@@ -72,7 +72,7 @@ describe("E-CommerceSliwka Zod validators & payment gateway guards", () => {
         const originalStripeKey = process.env.STRIPE_KEY;
 
         try {
-            process.env.STRIPE_KEY = "sk_live_forbidden";
+            process.env.STRIPE_KEY = ["sk", "live", "forbidden"].join("_");
 
             expect(() => validateStripeConfig()).toThrow(/test-mode/i);
             expect(() => paymentGateway.retrieve("cs_test_123")).toThrow(

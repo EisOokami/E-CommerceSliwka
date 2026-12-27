@@ -1,0 +1,10 @@
+title = "E-CommerceSliwka Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test fixtures introduced in test suite commit 50351af"
+commits = [
+  "50351af2d480de326f60f6ac311873e6249207bb",
+]
